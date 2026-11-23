@@ -1,0 +1,18 @@
+# Glossario
+
+Le parole del progetto. Nei ticket, nei test e nel codice si usano questi termini (nel codice, il nome inglese tra parentesi).
+
+- **Fonte** (`source`): da dove arriva il materiale: file caricato, link YouTube, VOD Twitch. Ogni fonte ha un adattatore che consegna un **Sorgente**.
+- **Sorgente** (`source_file`): il file mp4 locale su cui lavora il motore, qualunque sia la fonte.
+- **Trascrizione** (`transcript`): le parole del Sorgente con i tempi di inizio e fine di ognuna, nella lingua del video.
+- **Momento** (`moment`): un tratto del Sorgente che può diventare una clip, con inizio, fine e il motivo per cui funziona.
+- **Shortlist**: l'elenco dei Momenti candidati, con un'anteprima a fotogrammi per ognuno, da cui si scelgono le clip.
+- **Ricetta** (`recipe`): il file JSON che descrive una clip: tagli, layout, hook, note, domanda finale, effetti, profilo.
+- **Clip**: il video verticale 1080×1920 montato da una Ricetta.
+- **Hook**: la scritta in alto nei primi secondi; massimo 8 parole e sempre vera rispetto alla clip.
+- **Note** (`notes`): 1–2 righe di racconto nostro sopra la clip: contesto o giudizio, mai una ripetizione dei sottotitoli.
+- **Domanda finale** (`ask`): la domanda a schermo alla fine della clip, specifica sul contenuto.
+- **Cancello** (`gate`): l'insieme di controlli automatici e a vista che una Clip deve superare per essere consegnata. Meglio zero clip che una clip debole.
+- **Foglio di revisione** (`review_sheet`): l'immagine con i fotogrammi della Clip e l'esito del Cancello.
+- **Profilo** (`profile`): le impostazioni di un cliente o di un canale: logo, colori, font, lingua, hashtag, CTA.
+- **Consegna** (`delivery`): le Clip che superano il Cancello più il file TESTI con descrizione, primo commento e checklist, mandati a Bogdan.

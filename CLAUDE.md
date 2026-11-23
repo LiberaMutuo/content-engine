@@ -1,0 +1,41 @@
+# content-engine: regole per chi ci lavora
+
+Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Blender 3D). I messaggi a Bogdan sono in italiano, brevi e concreti: niente gergo tecnico se non serve. Codice e nomi nel codice in inglese, documenti e commit in italiano.
+
+## Regole fisse (non negoziabili)
+- **Solo contenuti con i diritti**: campagne di clipping, materiale dei clienti dell'agenzia, materiale di Bogdan. Mai video di altri creator presi senza permesso.
+- **Non pubblicare mai** su nessuna piattaforma. Le clip si consegnano a Bogdan, che le guarda e le pubblica.
+- **Niente musica di terzi incisa** nelle clip: il suono si aggiunge dall'app.
+- **Nessuna spesa** (API, crediti, GPU a noleggio, abbonamenti) senza l'ok esplicito di Bogdan. Tetto: 50 €/mese.
+- `wastedclips-studio` non si tocca da qui: è la produzione di ogni mattina. Il codice si copia e si adatta, non si importa.
+- Video, audio e lavori intermedi non vanno mai nel repository (`work/`, `out/`).
+
+## Flusso di lavoro
+1. Il piano è in `docs/PIANO.md`. Ogni fase ha una spec e i suoi ticket su GitHub Issues.
+2. **Un ticket alla volta**, solo se tutti i ticket che lo bloccano sono chiusi.
+3. Branch `ticket/NN-slug` partendo da `dev` aggiornato. Mai lavorare direttamente su `dev` o `main`.
+4. Test prima del codice (skill `tdd`), alle cuciture concordate nella spec. `python3 -m pytest` deve essere verde prima della PR.
+5. PR verso `dev` con il template della skill `pr`, poi `code-review`, poi merge in `dev` e chiusura del ticket con un commento.
+6. **Merge su `main` solo a fine fase**, con una PR da `dev` a `main` e l'ok di Bogdan.
+
+## Comandi
+- Preparazione di una sessione nuova: `./setup.sh` (aggiungi `--blender` solo se serve Blender: scarica ~400 MB).
+- Controllo dell'ambiente: `python3 -m content_engine doctor`.
+- Test: `python3 -m pytest`.
+
+## GitHub da una sessione cloud
+`gh` funziona solo con le API REST (GraphQL è bloccato): `gh issue create` e `gh pr create` non vanno. Usa i comandi in `docs/agents/issue-tracker.md`.
+
+## Agent skills
+
+### Issue tracker
+
+Ticket e spec sono GitHub Issues di LiberaMutuo/content-engine, gestite via API REST con `gh api`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Etichette standard: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` e `docs/adr/` nella radice del repo. See `docs/agents/domain.md`.
