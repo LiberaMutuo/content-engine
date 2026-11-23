@@ -1,0 +1,46 @@
+"""Synthetic media for tests: videos made by ffmpeg, never downloaded."""
+import json
+import subprocess
+from pathlib import Path
+
+
+def _drawtext_escape(text):
+    return text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
+
+
+def make_video(path, secs=3.0, size=(1920, 1080), color="0x2050a0", tone_hz=440, fps=30, silent=False,
+               text=None, image=None):
+    """Write an mp4 of `secs` seconds: a solid colour (or `image`, fitted into `size`), a line of `text`
+    (default: the frame number) and, unless `silent`, a sine tone of `tone_hz`."""
+    path = Path(path)
+    w, h = size
+    if image is not None:
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-framerate", str(fps), "-t", str(secs),
+               "-i", str(image)]
+        base = f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    else:
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={w}x{h}:r={fps}:d={secs}"]
+        base = "[0:v]null"
+    label = _drawtext_escape(text) if text is not None else "%{n}"
+    vf = f"{base},drawtext=text='{label}':fontcolor=white:fontsize={h // 12}:x=(w-tw)/2:y=(h-th)/2[v]"
+    if not silent:
+        cmd += ["-f", "lavfi", "-i", f"sine=frequency={tone_hz}:sample_rate=48000:duration={secs}"]
+    cmd += ["-filter_complex", vf, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast"]
+    if not silent:
+        cmd += ["-map", "1:a", "-c:a", "aac", "-shortest"]
+    cmd.append(str(path))
+    subprocess.run(cmd, check=True)
+    return path
+
+
+def probe(path):
+    """Duration, size and stream types of a media file."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                          "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    streams = data.get("streams", [])
+    v = next((s for s in streams if s["codec_type"] == "video"), {})
+    return {"duration": float(data["format"]["duration"]),
+            "width": v.get("width"), "height": v.get("height"),
+            "has_audio": any(s["codec_type"] == "audio" for s in streams)}
