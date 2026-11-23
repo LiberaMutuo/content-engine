@@ -4,18 +4,30 @@ import subprocess
 from pathlib import Path
 
 
-def make_video(path, secs=3.0, size=(1920, 1080), color="0x2050a0", tone_hz=440, fps=30, silent=False):
-    """Write an mp4 of a solid colour with a moving counter and (unless silent) a sine tone."""
+def _drawtext_escape(text):
+    return text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
+
+
+def make_video(path, secs=3.0, size=(1920, 1080), color="0x2050a0", tone_hz=440, fps=30, silent=False,
+               text=None, image=None):
+    """Write an mp4 of `secs` seconds: a solid colour (or `image`, fitted into `size`), a line of `text`
+    (default: the frame number) and, unless `silent`, a sine tone of `tone_hz`."""
     path = Path(path)
     w, h = size
-    video = (f"color=c={color}:s={w}x{h}:r={fps}:d={secs},"
-             f"drawtext=text='%{{n}}':fontcolor=white:fontsize={h // 6}:x=(w-tw)/2:y=(h-th)/2")
-    cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", video]
+    if image is not None:
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-framerate", str(fps), "-t", str(secs),
+               "-i", str(image)]
+        base = f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    else:
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={w}x{h}:r={fps}:d={secs}"]
+        base = "[0:v]null"
+    label = _drawtext_escape(text) if text is not None else "%{n}"
+    vf = f"{base},drawtext=text='{label}':fontcolor=white:fontsize={h // 12}:x=(w-tw)/2:y=(h-th)/2[v]"
     if not silent:
         cmd += ["-f", "lavfi", "-i", f"sine=frequency={tone_hz}:sample_rate=48000:duration={secs}"]
-    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast"]
+    cmd += ["-filter_complex", vf, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast"]
     if not silent:
-        cmd += ["-c:a", "aac", "-shortest"]
+        cmd += ["-map", "1:a", "-c:a", "aac", "-shortest"]
     cmd.append(str(path))
     subprocess.run(cmd, check=True)
     return path

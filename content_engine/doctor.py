@@ -3,11 +3,12 @@ import importlib.util
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
-FONTS = {
-    "font Inter": "/usr/share/fonts/opentype/inter/Inter-Black.otf",
-    "font Noto Color Emoji": "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
-}
+SPEECH_MODEL = Path(__file__).resolve().parents[1] / "assets" / "models" / "speech.rnnn"
+FONTS = {"font Inter": "Inter:black", "font Noto Color Emoji": "Noto Color Emoji"}
+RUN_SETUP = "lancia ./setup.sh"
+REINSTALL_FFMPEG = "questo ffmpeg è incompleto: reinstalla il pacchetto completo (apt install ffmpeg)"
 
 
 @dataclass
@@ -31,12 +32,24 @@ def _has_module(name):
     return importlib.util.find_spec(name) is not None
 
 
-def _font_ok(path):
-    try:
-        with open(path, "rb"):
-            return True
-    except OSError:
+def _font_ok(pattern):
+    """True when fontconfig resolves `pattern` to a font whose family matches the pattern's family."""
+    if not shutil.which("fc-match"):
         return False
+    family = pattern.split(":")[0].lower()
+    r = subprocess.run(["fc-match", "-f", "%{family}", pattern], capture_output=True, text=True)
+    return r.returncode == 0 and family in r.stdout.lower()
+
+
+def _speech_filter_runs():
+    """Runs the voice filter (arnndn) with our model on half a second of tone: proof it works at render time."""
+    if not (shutil.which("ffmpeg") and SPEECH_MODEL.is_file()):
+        return False
+    model = str(SPEECH_MODEL).replace("\\", "/").replace(":", "\\:")
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                        "-i", "sine=frequency=300:duration=0.5:sample_rate=48000",
+                        "-af", f"arnndn=m='{model}'", "-f", "null", "-"], capture_output=True, text=True)
+    return r.returncode == 0
 
 
 def run_checks():
@@ -44,17 +57,18 @@ def run_checks():
     checks = [
         Check("ffmpeg e ffprobe", bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
               hint="installa ffmpeg (apt install ffmpeg)"),
-        Check("ffmpeg con libass (sottotitoli)", " subtitles " in filters and " ass " in filters,
-              hint="serve un ffmpeg compilato con libass"),
-        Check("ffmpeg con arnndn (voce in primo piano)", " arnndn " in filters,
-              hint="serve un ffmpeg con il filtro arnndn"),
-        Check("faster-whisper (trascrizione)", _has_module("faster_whisper"), hint="lancia ./setup.sh"),
-        Check("yt-dlp (download)", _has_module("yt_dlp"), hint="lancia ./setup.sh"),
-        Check("deno (serve a yt-dlp per YouTube)", bool(shutil.which("deno")), hint="lancia ./setup.sh"),
-        Check("opencv (volti e inquadratura)", _has_module("cv2"), hint="lancia ./setup.sh"),
-        Check("numpy e pillow", _has_module("numpy") and _has_module("PIL"), hint="lancia ./setup.sh"),
+        Check("ffmpeg con libass e drawtext (sottotitoli e scritte)",
+              all(f" {name} " in filters for name in ("subtitles", "ass", "drawtext")), hint=REINSTALL_FFMPEG),
+        Check("ffmpeg con arnndn (voce in primo piano)", " arnndn " in filters, hint=REINSTALL_FFMPEG),
+        Check("modello voce speech.rnnn (arnndn lo usa davvero)", _speech_filter_runs(),
+              hint="manca assets/models/speech.rnnn o il filtro non parte"),
+        Check("faster-whisper (trascrizione)", _has_module("faster_whisper"), hint=RUN_SETUP),
+        Check("yt-dlp (download)", _has_module("yt_dlp"), hint=RUN_SETUP),
+        Check("deno (serve a yt-dlp per YouTube)", bool(shutil.which("deno")), hint=RUN_SETUP),
+        Check("opencv (volti e inquadratura)", _has_module("cv2"), hint=RUN_SETUP),
+        Check("numpy e pillow", _has_module("numpy") and _has_module("PIL"), hint=RUN_SETUP),
     ]
-    checks += [Check(name, _font_ok(path), hint="lancia ./setup.sh") for name, path in FONTS.items()]
+    checks += [Check(name, _font_ok(pattern), hint=RUN_SETUP) for name, pattern in FONTS.items()]
     checks.append(Check("blender (bpy, facoltativo: solo per la Fase 3)", _has_module("bpy"), required=False,
                         hint="./setup.sh --blender"))
     return checks
