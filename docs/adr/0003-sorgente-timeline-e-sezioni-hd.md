@@ -11,7 +11,7 @@ Un Sorgente (`content_engine.sources.Source`) offre:
 - `path`: un file locale con la timeline intera, per trascrivere e fare le anteprime. Per un link è la **copia leggera** (video ≤360p, audio pieno), scaricata la prima volta che serve;
 - `prepare(segments)` e `clip_input(a, b)`: il file nella qualità migliore che contiene i secondi a..b e il suo istante di partenza. Per un link sono **sezioni HD** (≤1080p) tagliate esattamente (`--force-keyframes-at-cuts`), con un margine, unite quando i segmenti sono vicini, riusate se ne coprono già uno.
 
-Per un file locale tutte e tre le cose sono il file stesso. Gli adattatori a link derivano da `DownloadedSource` (download, cache in `work/sources/<nome>/`, errori in italiano); Twitch (ticket 06) è il prossimo.
+Per un file locale tutte e tre le cose sono il file stesso. Gli adattatori a link derivano da `DownloadedSource` (download, cache in `work/sources/<nome>/`, errori in italiano): YouTube (ticket 05) e Twitch (ticket 06, copia a 160p e HD a 1080p).
 
 Il render di un link non scarica la copia leggera se non serve: le durate arrivano dai metadati, e sui video oltre i 30 minuti la trascrizione dei segmenti si fa sulle sezioni HD.
 

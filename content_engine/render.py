@@ -6,12 +6,12 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from content_engine import reframe
+from content_engine import quality, reframe
 from content_engine.captions import CAPTION_Y, H, W, clip_words, write_ass
-from content_engine.errors import RecipeError, RenderError
+from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import FPS
 from content_engine.media import frame_size, streams
-from content_engine.sources import DEFAULT_MARGIN, open_source
+from content_engine.sources import DEFAULT_MARGIN, NOT_MEASURED, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
                                       language_notice, load_transcript, transcribe_parts, transcript_for)
 
@@ -132,6 +132,33 @@ def _master_command(inputs, has_audio, ass_name, master, picture=CENTRE_CROP):
     return cmd
 
 
+def check_quality(source, segments):
+    """Before any HD is downloaded: refuse the Segmenti on stretches whose HD picture is blocks (Twitch lives,
+    ADR 0004), measured chunk by chunk and second by second, with a small guard around each Segmento.
+    Seconds that cannot be measured are not cut either: better no clip than a blocky one."""
+    problems, unknown = [], []
+    for a, b in segments:
+        try:
+            spans = source.blocky_spans(a - quality.GUARD, b + quality.GUARD, precise=True)
+        except SourceError as e:
+            raise SourceError(f"{e}. Senza questa misura il render di una live Twitch si ferma: potrebbe essere a "
+                              "quadretti.")
+        if spans is None:
+            return
+        blocky, missing = quality.blocks(spans), quality.unmeasured(spans)
+        if blocky:
+            problems.append(f"segmento [{a}, {b}]: {quality.spans_text(blocky)}")
+        if missing:
+            unknown.append(f"segmento [{a}, {b}]: {quality.spans_text(missing)}")
+    if problems:
+        raise RecipeError(f"la live è a quadretti (sotto {quality.mbps_text(quality.LOW_MBPS)}) in "
+                          f"{'; '.join(problems)}. Nessun filtro la salva: togli quei secondi dai segmenti; se ci "
+                          "cade il payoff, scarta il momento.")
+    if unknown:
+        raise SourceError(f"{NOT_MEASURED} in {'; '.join(unknown)}: Twitch non ha risposto per quei pezzi. "
+                          "Riprova tra poco: senza la misura quei secondi non si montano.")
+
+
 def clip_inputs(source, segments):
     """For each Segmento, the best-quality file that holds it and that file's offset, checked to really reach
     the Segmento's end (an HD stream can end a little before the light copy)."""
@@ -220,8 +247,9 @@ def render(recipe, margin=DEFAULT_MARGIN):
     if s.video is None:
         raise RenderError(f"il sorgente {recipe.source} non ha video")
     check_segments(recipe.segments, s)
-    inputs = clip_inputs(source, recipe.segments)
     notices = [f"campo della ricetta non usato (ancora): \"{k}\"" for k in recipe.ignored]
+    check_quality(source, recipe.segments)
+    inputs = clip_inputs(source, recipe.segments)
     if recipe.transcript:
         transcript = load_transcript(recipe.transcript)
     elif s.audio is not None:
