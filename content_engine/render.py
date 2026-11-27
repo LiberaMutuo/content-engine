@@ -11,7 +11,7 @@ from content_engine.errors import RecipeError, RenderError
 from content_engine.media import streams
 from content_engine.sources import DEFAULT_MARGIN, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
-                                      language_notice, load_transcript, transcribe_segments, transcript_for)
+                                      language_notice, load_transcript, transcribe_parts, transcript_for)
 
 TARGET_LUFS = -14.0
 LUFS_TOLERANCE = 0.7
@@ -99,19 +99,19 @@ def level(master, clip, max_tries=6):
     return best[1], best[2]
 
 
-def _master_command(sorgente, segments, has_audio, ass_name, master):
+def _master_command(inputs, has_audio, ass_name, master):
     """One input per Segmento, seeked by ffmpeg: decoding only what each cut needs keeps memory flat even
-    when the preview comes from far ahead in the Sorgente. Each input is the Sorgente's best-quality file for
-    those seconds (the file itself, or an HD section of a link) with its own time offset."""
+    when the preview comes from far ahead in the Sorgente. `inputs` are `(file, offset, a, b)`: the Segmento
+    a..b (Sorgente time) inside the best-quality file for it (the file itself, or an HD section of a link),
+    which starts at Sorgente time `offset`."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error"]
-    for a, b in segments:
-        part, offset = sorgente.clip_input(a, b)
+    for part, offset, a, b in inputs:
         cmd += ["-ss", f"{a - offset:.3f}", "-to", f"{b - offset:.3f}", "-i", str(part)]
-    n = len(segments)
+    n = len(inputs)
     if not has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
     parts, labels = [], []
-    for i in range(len(segments)):
+    for i in range(n):
         parts.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
         labels.append(f"[v{i}]")
         if has_audio:
@@ -122,10 +122,25 @@ def _master_command(sorgente, segments, has_audio, ass_name, master):
                  f"ass={ass_name}[vout]")
     cmd += ["-filter_complex", ";".join(parts), "-map", "[vout]"]
     cmd += ["-map", "[ac]" if has_audio else f"{n}:a"]
-    duration = sum(b - a for a, b in segments)
+    duration = sum(b - a for _, _, a, b in inputs)
     cmd += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "pcm_s16le", "-ar", "48000", str(master)]
     return cmd
+
+
+def clip_inputs(source, segments):
+    """For each Segmento, the best-quality file that holds it and that file's offset, checked to really reach
+    the Segmento's end (an HD stream can end a little before the light copy)."""
+    source.prepare(segments)
+    inputs = []
+    for a, b in segments:
+        part, offset = source.clip_input(a, b)
+        reach = streams(part).video
+        if reach is None or offset + reach < b - END_SLACK:
+            raise RecipeError(f"segmento [{a}, {b}] oltre la fine del video in HD "
+                              f"({offset + (reach or 0):.2f} s): accorcialo o spostalo.")
+        inputs.append((part, offset, a, b))
+    return inputs
 
 
 def _confident_language(transcript):
@@ -137,14 +152,16 @@ def _confident_language(transcript):
     return forced or (transcript.get("language") if sure else None)
 
 
-def _transcript(source, s, recipe):
-    """Short Sorgenti: the whole shared Trascrizione. Long ones (lives): only the Segmenti, with the better
-    model, in the language of the Shortlist's Trascrizione when that one is forced or sure."""
+def _transcript(source, s, recipe, inputs):
+    """Short Sorgenti: the whole shared Trascrizione. Long ones (lives): only the Segmenti, heard from the files
+    the Clip is cut from (for a link: the HD sections, so no light copy is downloaded), with the better model,
+    in the language of the Shortlist's Trascrizione when that one is forced or sure."""
     if s.audio <= LONG_SOURCE:
-        return transcript_for(source, recipe.language)
+        return transcript_for(source.path, recipe.language)
     work = Path("work") / recipe.id / "segments_transcript.json"
-    known = recipe.language or _confident_language(cached_transcript(source))
-    key = {"source": str(source), "size": source.stat().st_size, "mtime": source.stat().st_mtime_ns,
+    timeline = source.local_timeline()
+    known = recipe.language or _confident_language(cached_transcript(timeline) if timeline else None)
+    key = {"source": source.ref, "files": [[str(p), p.stat().st_size, p.stat().st_mtime_ns] for p, *_ in inputs],
            "segments": recipe.segments, "language": known, "model": explicit_model() or SHORT_MODEL}
     try:
         data = json.loads(work.read_text(encoding="utf-8"))
@@ -152,7 +169,7 @@ def _transcript(source, s, recipe):
             return data
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         pass
-    data = {**transcribe_segments(source, recipe.segments, language=known), "key": key}
+    data = {**transcribe_parts(inputs, language=known), "key": key}
     work.parent.mkdir(parents=True, exist_ok=True)
     work.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data
@@ -161,19 +178,17 @@ def _transcript(source, s, recipe):
 def render(recipe, margin=DEFAULT_MARGIN):
     """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (hook and captions).
     Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
-    sorgente = open_source(recipe.source, recipe.base_dir, margin=margin)
-    source = sorgente.path
-    s = streams(source)
+    source = open_source(recipe.source, recipe.base_dir, margin=margin)
+    s = source.streams()
     if s.video is None:
-        raise RenderError(f"il sorgente {source.name} non ha video")
+        raise RenderError(f"il sorgente {recipe.source} non ha video")
     check_segments(recipe.segments, s)
-    notices = []
-
-    notices += [f"campo della ricetta non usato (ancora): \"{k}\"" for k in recipe.ignored]
+    inputs = clip_inputs(source, recipe.segments)
+    notices = [f"campo della ricetta non usato (ancora): \"{k}\"" for k in recipe.ignored]
     if recipe.transcript:
         transcript = load_transcript(recipe.transcript)
     elif s.audio is not None:
-        transcript = _transcript(source, s, recipe)
+        transcript = _transcript(source, s, recipe, inputs)
         note = language_notice(transcript, recipe.language)
         if note:
             notices.append(note)
@@ -193,8 +208,7 @@ def render(recipe, margin=DEFAULT_MARGIN):
               cuts)
 
     master = (work_dir / "master.mov").resolve()
-    _run(_master_command(sorgente, recipe.segments, s.audio is not None, ass_name, master), "montare la clip",
-         cwd=out_dir)
+    _run(_master_command(inputs, s.audio is not None, ass_name, master), "montare la clip", cwd=out_dir)
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
         if level(master, clip) is None and s.audio is not None:

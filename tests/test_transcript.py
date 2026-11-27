@@ -74,7 +74,7 @@ def test_long_sources_switch_to_the_faster_model_unless_one_is_forced(monkeypatc
 
 def test_segments_alone_are_transcribed_in_source_time(tmp_path, base_model):
     src = audio(tmp_path / "c.wav", ("silence", 20.0), "speech_it.opus", ("silence", 20.0))
-    words = tr.transcribe_segments(src, [[20.0, 27.5]], language="it")["words"]
+    words = tr.transcribe_parts([(src, 0.0, 20.0, 27.5)], language="it")["words"]
     assert words and all(19.0 <= w[0] and w[1] <= 28.5 for w in words)
     assert "tutti" in " ".join(w[2] for w in words).lower()
 
@@ -133,7 +133,7 @@ def test_a_word_timed_differently_by_two_pieces_appears_once(monkeypatch, first,
         t = first if frm < 1190 else second
         return [[t, t + 0.4, "ciao"]] if frm <= t <= to else []
     fake_whisper(monkeypatch, words_at)
-    words = tr._transcribe_spans("x", [(0.0, 1200.0), (1200.0, 2400.0)], None, "base")["words"]
+    words = tr._transcribe_spans([("x", 0.0, 0.0, 1200.0), ("x", 0.0, 1200.0, 2400.0)], None, "base")["words"]
     assert [w[2] for w in words] == ["ciao"]
 
 

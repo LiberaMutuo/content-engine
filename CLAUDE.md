@@ -50,7 +50,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
 ```
 - `id`: solo lettere, numeri, `_` e `-`.
 - `rights` è obbligatorio: `campagna`, `cliente` o `proprio`. Senza, il motore si ferma.
-- `source`: la Fonte. Un file (percorso assoluto, o relativo alla cartella della ricetta) o un link YouTube; Twitch arriva con il ticket 06. Con un link il render scarica in HD solo i segmenti, con 2 s di margine (`render --margine 3` per cambiarlo).
+- `source`: la Fonte. Un file (percorso assoluto, o relativo alla cartella della ricetta) o un link YouTube; Twitch arriva con il ticket 06. Con un link il render scarica in HD solo i segmenti (uniti se vicini, riusati se già scaricati), con 2 s di margine (`render --margine 3` per cambiarlo, da 0 a 30). Vedi `docs/adr/0003`.
 - `segments` in secondi del Sorgente; il primo può essere l'anteprima del momento più forte, preso anche da molto più avanti.
 - `hook`: `\n` va a capo, `*parola*` è l'accento colorato.
 - `language` solo se il rilevamento sbaglia o il motore avvisa "lingua incerta".

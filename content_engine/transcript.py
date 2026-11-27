@@ -58,16 +58,18 @@ def _audio_seconds(path):
     return s.audio
 
 
-def _transcribe_spans(media, spans, language, model, progress=None):
-    """Transcribe each `(keep_from, keep_to)` span of `media`, hearing OVERLAP seconds around it, and keep the
-    words that start inside the span. The language is fixed by the first span with LOCK_WORDS words detected
-    with confidence (a silent intro or music does not decide it); `language` forces it from the start."""
+def _transcribe_spans(spans, language, model, progress=None):
+    """Transcribe each span `(media, offset, keep_from, keep_to)`: the file `media` holds the Sorgente from the
+    time `offset`; keep_from/keep_to are Sorgente times. Each span is heard with OVERLAP seconds around it and
+    keeps the words that start inside it (plus a small border, doubles dropped). The language is fixed by the
+    first span with LOCK_WORDS words detected with confidence (a silent intro or music does not decide it);
+    `language` forces it from the start."""
     from faster_whisper import WhisperModel
     whisper = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
     words, locked, locked_p, fallback = [], language, None, (-1, None, 0.0)
-    for keep_from, keep_to in spans:
-        heard_from = max(0.0, keep_from - OVERLAP)
-        segments, info = whisper.transcribe(_load_audio(media, heard_from, keep_to + OVERLAP - heard_from),
+    for media, offset, keep_from, keep_to in spans:
+        heard_from = max(offset, keep_from - OVERLAP)
+        segments, info = whisper.transcribe(_load_audio(media, heard_from - offset, keep_to + OVERLAP - heard_from),
                                             language=locked, word_timestamps=True, vad_filter=True, beam_size=1)
         piece = [[round(heard_from + w.start, 3), round(heard_from + w.end, 3), w.word.strip()]
                  for seg in segments for w in (seg.words or []) if w.word.strip()]
@@ -83,7 +85,7 @@ def _transcribe_spans(media, spans, language, model, progress=None):
             if len(piece) >= LOCK_WORDS and info.language_probability >= UNSURE_LANGUAGE:
                 locked, locked_p = info.language, info.language_probability
         if progress:
-            progress(keep_to, spans[-1][1])
+            progress(keep_to, spans[-1][3])
     if language:
         locked_p = 1.0
     final_language, p = (locked, locked_p) if locked else fallback[1:]     # never sure: the piece with most words
@@ -95,21 +97,23 @@ def transcribe(media, language=None, progress=None):
     """Transcribe the whole of `media` on CPU, 20 minutes at a time. `progress(done_s, total_s)` after each piece."""
     total = _audio_seconds(media)
     cuts = [k * CHUNK for k in range(int(total // CHUNK) + 1)] + [total]
-    spans = [(a, b if b < total else total + 1.0) for a, b in zip(cuts, cuts[1:]) if b > a]
-    return _transcribe_spans(media, spans, language, model_for(total), progress)
+    spans = [(media, 0.0, a, b if b < total else total + 1.0) for a, b in zip(cuts, cuts[1:]) if b > a]
+    return _transcribe_spans(spans, language, model_for(total), progress)
 
 
-def transcribe_segments(media, segments, language=None):
-    """Only the Segmenti of a Clip (in Sorgente time), with the better model: for long Sorgenti, where the
-    whole Trascrizione uses the faster one. Words starting up to 1 s outside a Segmento are kept too."""
-    spans = sorted((max(0.0, a - 1.0), b + 1.0) for a, b in segments)
-    merged = []
-    for a, b in spans:
-        if merged and a <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+def transcribe_parts(parts, language=None):
+    """Only the Segmenti of a Clip, with the better model: for long Sorgenti, where the whole Trascrizione
+    uses the faster one. `parts` are `(media, offset, a, b)`: the Segmento a..b (Sorgente time) is inside the
+    file `media`, which starts at Sorgente time `offset` (the file itself with 0, or an HD section).
+    Words starting up to 1 s outside a Segmento are kept too; parts of one file that touch are joined."""
+    spans = []
+    for media, offset, a, b in sorted(parts, key=lambda p: p[2]):
+        a, b = max(offset, a - 1.0), b + 1.0
+        if spans and spans[-1][0] == media and a <= spans[-1][3]:
+            spans[-1] = (media, offset, spans[-1][2], max(spans[-1][3], b))
         else:
-            merged.append((a, b))
-    return _transcribe_spans(media, merged, language, explicit_model() or SHORT_MODEL)
+            spans.append((media, offset, a, b))
+    return _transcribe_spans(spans, language, explicit_model() or SHORT_MODEL)
 
 
 def print_progress(done, total):
