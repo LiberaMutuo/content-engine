@@ -40,8 +40,8 @@ def shortlist_command(args):
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
-    if result.notice:
-        print(f"attenzione: {result.notice}")
+    for note in result.notices:
+        print(f"attenzione: {note}")
     print(f"{result.candidates} candidati")
     print(result.markdown.resolve())
     return 0
