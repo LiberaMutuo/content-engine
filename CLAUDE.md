@@ -21,7 +21,21 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 ## Comandi
 - Preparazione di una sessione nuova: `./setup.sh` (aggiungi `--blender` solo se serve Blender: scarica ~400 MB).
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
-- Test: `python3 -m pytest`.
+- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con hook e sottotitoli). La Trascrizione si salva in `work/<id>/transcript.json` e si riusa.
+- Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
+
+## Ricetta minima
+```json
+{"id": "cliente_01_slug", "source": "sorgente.mp4", "rights": "cliente",
+ "segments": [[12.4, 13.6], [3.0, 14.2]], "hook": "LA FRASE CHE *APRE* LA CLIP",
+ "language": "it"}
+```
+- `rights` è obbligatorio: `campagna`, `cliente` o `proprio`. Senza, il motore si ferma.
+- `source` e `words` sono relativi alla cartella della ricetta.
+- `segments` in secondi del Sorgente; il primo può essere l'anteprima del momento più forte.
+- `language` solo se il rilevamento sbaglia (succede con voci sintetiche o accenti forti).
+- `words` (facoltativo): una Trascrizione già pronta, invece di trascrivere.
+- Modello Whisper: `small` di default; `CONTENT_ENGINE_WHISPER_MODEL=base` per le live lunghe.
 
 ## GitHub da una sessione cloud
 `gh` funziona solo con le API REST (GraphQL è bloccato): `gh issue create` e `gh pr create` non vanno. Usa i comandi in `docs/agents/issue-tracker.md`.

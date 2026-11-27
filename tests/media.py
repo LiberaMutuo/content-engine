@@ -1,5 +1,6 @@
 """Synthetic media for tests: videos made by ffmpeg, never downloaded."""
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -9,9 +10,9 @@ def _drawtext_escape(text):
 
 
 def make_video(path, secs=3.0, size=(1920, 1080), color="0x2050a0", tone_hz=440, fps=30, silent=False,
-               text=None, image=None):
+               text=None, image=None, audio=None):
     """Write an mp4 of `secs` seconds: a solid colour (or `image`, fitted into `size`), a line of `text`
-    (default: the frame number) and, unless `silent`, a sine tone of `tone_hz`."""
+    (default: the frame number) and, unless `silent`, a sine tone of `tone_hz` (or the `audio` file)."""
     path = Path(path)
     w, h = size
     if image is not None:
@@ -23,11 +24,13 @@ def make_video(path, secs=3.0, size=(1920, 1080), color="0x2050a0", tone_hz=440,
         base = "[0:v]null"
     label = _drawtext_escape(text) if text is not None else "%{n}"
     vf = f"{base},drawtext=text='{label}':fontcolor=white:fontsize={h // 12}:x=(w-tw)/2:y=(h-th)/2[v]"
-    if not silent:
+    if audio is not None:
+        cmd += ["-i", str(audio)]
+    elif not silent:
         cmd += ["-f", "lavfi", "-i", f"sine=frequency={tone_hz}:sample_rate=48000:duration={secs}"]
     cmd += ["-filter_complex", vf, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast"]
-    if not silent:
-        cmd += ["-map", "1:a", "-c:a", "aac", "-shortest"]
+    if audio is not None or not silent:
+        cmd += ["-map", "1:a", "-c:a", "aac", "-af", "apad", "-t", str(secs)]
     cmd.append(str(path))
     subprocess.run(cmd, check=True)
     return path
@@ -44,3 +47,13 @@ def probe(path):
     return {"duration": float(data["format"]["duration"]),
             "width": v.get("width"), "height": v.get("height"),
             "has_audio": any(s["codec_type"] == "audio" for s in streams)}
+
+
+def loudness(path):
+    """Integrated loudness (LUFS) and true peak (dBTP) of a file's audio, measured by ffmpeg ebur128."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=peak=true",
+                          "-f", "null", "-"], capture_output=True, text=True).stderr
+    summary = err[err.rfind("Summary:"):]
+    integrated = float(re.search(r"I:\s+(-?[\d.]+) LUFS", summary).group(1))
+    peak = float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", summary).group(1))
+    return integrated, peak
