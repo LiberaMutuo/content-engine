@@ -8,6 +8,7 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from content_engine import quality
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.ids import is_valid_id
 from content_engine.media import streams
@@ -29,16 +30,8 @@ class ShortlistResult:
     notices: list
 
 
-def mbps_text(mbps):
-    return f"{mbps:.1f}".replace(".", ",") + " Mbps"
-
-
-def spans_text(spans):
-    return ", ".join(f"{mmss(a)}–{mmss(b)} ({mbps_text(m)})" for a, b, m in spans)
-
-
 def overlapping(spans, start, end):
-    return [list(sp) for sp in spans or [] if sp[0] < end and sp[1] > start]
+    return [s for s in spans if quality.overlaps(s.start, s.end, start, end)]
 
 
 def say(text):
@@ -102,13 +95,13 @@ def preview_sheet(path, n, cand, out, blocky=()):
             sheet.paste(f.resize((CELL_W, cell_h)), (x, y))
         draw.rectangle([x, y, x + 74, y + 24], fill=(0, 0, 0))
         draw.text((x + 6, y + 3), mmss(t), fill=(255, 220, 0), font=_font(16))
-        if any(a <= t < b for a, b, _ in blocky):
+        if any(start <= t < end for start, end, *_ in blocky):
             draw.rectangle([x, y + cell_h - 26, x + CELL_W - 1, y + cell_h - 1], fill=(220, 20, 20))
             draw.text((x + 6, y + cell_h - 23), "A QUADRETTI", fill=(255, 255, 255), font=_font(16))
     sheet.save(out)
 
 
-def _markdown(meta, cands):
+def _markdown(meta, cands, spans):
     lines = [f"# Shortlist · {meta['id']}", "",
              f"- Sorgente: `{meta['source']}` ({mmss(meta['duration'])})",
              f"- Diritti: {meta['rights']}",
@@ -117,25 +110,48 @@ def _markdown(meta, cands):
              "- Parole con i tempi di ogni candidato: `shortlist.json`, campo `words` (per tagliare i segmenti "
              "sulle parole e saltare i tratti morti).",
              f"- Candidati: {len(cands)}, dal più forte. Come scegliere e scrivere le ricette: `CLAUDE.md`.", ""]
-    if meta["blocky"] is not None:
-        total = sum(b - a for a, b, _ in meta["blocky"])
-        lines.insert(-1, f"- Qualità HD: {len(meta['blocky'])} tratti a quadretti (sotto 1,6 Mbps), {mmss(total)} "
-                         "in tutto. Quei secondi non vanno nei segmenti: il render li rifiuta." if meta["blocky"]
-                         else "- Qualità HD: nessun tratto a quadretti.")
+    if spans is not None:
+        lines[-1:-1] = [_quality_line(spans)]
     for note in meta["notices"]:
         lines += [f"> attenzione: {note}", ""]
     for n, c in enumerate(cands, 1):
         dead = ", ".join(f"{DEAD_LABELS[k]} {a}→{b} ({b - a:.1f} s)" for a, b, k in c.dead) or "nessuno"
-        blocky = overlapping(meta["blocky"], c.start, c.end)
+        here = overlapping(spans or [], c.start, c.end)
         lines += [f"## {n:02d} · {mmss(c.start)}–{mmss(c.end)} ({c.end - c.start:.0f} s) · punteggio {c.score}", "",
                   f"- Secondi nel sorgente: **{c.start} → {c.end}**",
                   f"- Motivo: {c.reason}",
                   f"- Tratti morti: {dead}"]
-        if blocky:
-            lines.append(f"- **A quadretti**: {spans_text(blocky)}: fuori dai segmenti; se ci cade il payoff, "
-                         "scarta il momento")
+        if quality.blocks(here):
+            lines.append(f"- **A quadretti**: {quality.spans_text(quality.blocks(here))}: fuori dai segmenti; se ci "
+                         "cade il payoff, scarta il momento")
+        if quality.unmeasured(here):
+            lines.append(f"- Qualità non misurata: {quality.spans_text(quality.unmeasured(here))}: il render la "
+                         "misura di nuovo")
         lines += [f"- Anteprima: `cand_{n:02d}.png`", "", f"> {c.text}", ""]
     return "\n".join(lines)
+
+
+def _quality_line(spans):
+    blocky, missing = quality.blocks(spans), quality.unmeasured(spans)
+    if not blocky and not missing:
+        return "- Qualità HD: nessun tratto a quadretti."
+    parts = []
+    if blocky:
+        parts.append(f"{len(blocky)} tratti a quadretti (sotto {quality.mbps_text(quality.LOW_MBPS)}), "
+                     f"{mmss(sum(s.end - s.start for s in blocky))} in tutto: quei secondi non vanno nei segmenti, "
+                     "il render li rifiuta")
+    if missing:
+        parts.append(f"{len(missing)} tratti non misurati (Twitch non ha risposto): il render li misura di nuovo")
+    return "- Qualità HD: " + "; ".join(parts) + "."
+
+
+def _quality_fields(spans):
+    """For shortlist.json: `blocky` [[from, to, Mbps]] and `unmeasured` [[from, to]]; both None when the
+    Sorgente is not measured (files, YouTube) or the measure failed."""
+    if spans is None:
+        return {"blocky": None, "unmeasured": None}
+    return {"blocky": [list(s) for s in quality.blocks(spans)],
+            "unmeasured": [[s.start, s.end] for s in quality.unmeasured(spans)]}
 
 
 def make_shortlist(source, shortlist_id, rights, language=None, max_candidates=12, work_root=Path("work")):
@@ -158,24 +174,26 @@ def make_shortlist(source, shortlist_id, rights, language=None, max_candidates=1
                             max_candidates=max_candidates)
     notices = [n for n in [language_notice(transcript, language)] if n]
     try:
-        blocky = source.blocky_spans()
+        spans = source.blocky_spans()                       # None: this Sorgente is not measured
     except SourceError as e:
-        blocky = None
-        notices.append(f"{e}. Guarda bene le anteprime: i tratti a quadretti non sono segnati.")
+        spans = None
+        notices.append(f"{str(e).rstrip('.')}. Guarda bene le anteprime: i tratti a quadretti non sono segnati "
+                       "(il render li controlla comunque).")
     out = work_root / shortlist_id
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("cand_*.png"):
         old.unlink()
     say(f"anteprime di {len(cands)} candidati...")
     for n, c in enumerate(cands, 1):
-        preview_sheet(timeline, n, c, out / f"cand_{n:02d}.png", blocky or ())
+        preview_sheet(timeline, n, c, out / f"cand_{n:02d}.png", quality.blocks(spans or []))
     meta = {"id": shortlist_id, "source": source.ref, "duration": duration, "rights": rights,
             "language": transcript["language"], "model": transcript.get("model"),
             "transcript": str(cache_path(timeline, transcript["key"]["forced_language"]).resolve()),
-            "notices": notices, "blocky": [list(sp) for sp in blocky] if blocky is not None else None}
-    rows = [{**asdict(c), "blocky": overlapping(blocky, c.start, c.end)} for c in cands]
+            "notices": notices, **_quality_fields(spans)}
+    rows = [{**asdict(c), **_quality_fields(overlapping(spans, c.start, c.end) if spans is not None else None)}
+            for c in cands]
     (out / "shortlist.json").write_text(json.dumps({**meta, "candidates": rows}, ensure_ascii=False, indent=1),
                                         encoding="utf-8")
     md = out / "SHORTLIST.md"
-    md.write_text(_markdown(meta, cands), encoding="utf-8")
+    md.write_text(_markdown(meta, cands, spans), encoding="utf-8")
     return ShortlistResult(markdown=md, candidates=len(cands), notices=notices)

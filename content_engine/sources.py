@@ -12,16 +12,19 @@ A Source gives:
 For a file all of these are the file itself. YouTube (ticket 05) and Twitch (ticket 06) download only the
 chosen seconds in HD. See docs/adr/0003."""
 import concurrent.futures
+import http.client
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.request
 import uuid
 from pathlib import Path
 
+from content_engine import quality
 from content_engine.errors import SourceError
 from content_engine.ids import slug
 from content_engine.media import Streams, streams
@@ -32,8 +35,8 @@ JOIN_GAP = 5.0                  # Segmenti closer than this are fetched in one d
 LIGHT_TIMEOUT = 3 * 3600        # a light copy of a long live takes minutes; hours means something is stuck
 SECTION_TIMEOUT = 20 * 60
 WAY_OUT = "Scarica il video dal tuo PC (o fattelo mandare dal cliente) e passalo come file."
-LOW_MBPS = 1.6                  # under this a live's 1080p picture is blocks: no filter saves it (ADR 0004)
 NOT_MEASURED = "qualità HD non misurata"
+NETWORK_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 
 def check_margin(margin):
@@ -49,15 +52,25 @@ def run_ytdlp(args, timeout=None):
 
 
 def fetch_text(url):
-    """A small text file from the web (an HLS playlist). With fetch_size, the only other network access."""
+    """A small text file from the web (an HLS playlist). With fetch_size and fetch_file, the only network access
+    besides yt-dlp; tests replace all of them."""
     with urllib.request.urlopen(url, timeout=30) as r:
         return r.read().decode("utf-8", errors="replace")
 
 
 def fetch_size(url):
-    """The size in bytes of a file on the web, without downloading it (HEAD)."""
+    """The size in bytes of a file on the web, without downloading it (HEAD). ValueError without a size."""
     with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20) as r:
-        return int(r.headers["Content-Length"])
+        length = r.headers.get("Content-Length")
+    if length is None:
+        raise ValueError(f"nessuna dimensione per {url}")
+    return int(length)
+
+
+def fetch_file(url, path):
+    """Download a file from the web to `path`."""
+    with urllib.request.urlopen(url, timeout=60) as r, open(path, "wb") as f:
+        shutil.copyfileobj(r, f)
 
 
 class Source:
@@ -86,9 +99,9 @@ class Source:
     def clip_input(self, a, b):
         raise NotImplementedError
 
-    def blocky_spans(self, start=0.0, end=None):
-        """[(from, to, lowest Mbps)] where the HD picture is blocks, overlapping start..end; None when this
-        Sorgente cannot be measured that way (files, YouTube)."""
+    def blocky_spans(self, start=0.0, end=None, precise=False):
+        """quality.Span list where the HD picture is blocks (or could not be measured), overlapping start..end;
+        None when this Sorgente cannot be measured that way (files, YouTube). See content_engine.quality."""
         return None
 
 
@@ -128,15 +141,19 @@ class DownloadedSource(Source):
     def default_id(self):
         return self.name
 
-    def _explain(self, output, what):
+    def _reason(self, output, what):
+        """What went wrong, from yt-dlp's output, in one plain Italian sentence without the final period."""
         low = (output or "").lower()
         if "does not pass filter" in low and "is_live" in low:
-            return f"è una live ancora in onda: riprova quando è finita. Oppure: {WAY_OUT}"
+            return "è una live ancora in onda: riprova quando è finita"
         for needle, message in self.ERRORS:
             if needle in low:
-                return f"{message} {WAY_OUT}"
+                return message.rstrip(".")
         last = next((l for l in reversed((output or "").strip().splitlines()) if l.strip()), "nessun dettaglio")
-        return f"{self.label} non ha dato {what}: {last[:200]}. Se succede di nuovo: {WAY_OUT}"
+        return f"{self.label} non ha dato {what}: {last[:200].rstrip('.')}"
+
+    def _explain(self, output, what):
+        return f"{self._reason(output, what)}. {WAY_OUT}"
 
     def _download(self, target, args, what, timeout):
         if target.is_file():
@@ -255,77 +272,140 @@ class TwitchSource(DownloadedSource):
         self.vod_id = vod_id
         self.ref = f"https://www.twitch.tv/videos/{vod_id}"
 
-    def _chunks(self):
-        """The 1080p chunks [[start, duration, url, bytes or None]] and the file that keeps them."""
-        cache = self.folder / "quality.json"
+    def _ask(self, args, what):
+        """yt-dlp's JSON answer about `what`, or a SourceError in plain Italian."""
         try:
-            data = json.loads(cache.read_text(encoding="utf-8"))
+            r = run_ytdlp(args, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise SourceError(f"Twitch non risponde. {WAY_OUT}")
+        if r.returncode != 0:
+            raise SourceError(self._explain(f"{r.stdout}\n{r.stderr}", what))
+        try:
+            return json.loads(r.stdout)
+        except json.JSONDecodeError:
+            raise SourceError(f"Twitch ha dato {what} in un formato che non capisco. {WAY_OUT}")
+
+    def _check_whole_live(self):
+        """Only whole lives: the VOD must be among the channel's past broadcasts (Twitch "archives"), not a
+        highlight or an upload. Checked once, before the first download, and remembered."""
+        mark = self.folder / "live_intera.json"
+        if mark.is_file():
+            return
+        login = (self._ask(["-J", "--skip-download", self.ref], "le informazioni della live") or {}).get("uploader_id")
+        listing = self._ask(["--flat-playlist", "-J", f"https://www.twitch.tv/{login}/videos?filter=archives&sort=time"],
+                            "l'elenco delle live del canale") if login else {}
+        ids = {str(e.get("id", "")).lstrip("v") for e in (listing or {}).get("entries") or []}
+        if self.vod_id not in ids:
+            raise SourceError(f"il video Twitch {self.vod_id} non è una live intera del canale {login or '?'}: è un "
+                              "momento salvato (highlight) o un video caricato. Si usano solo live intere: dal canale, "
+                              "Video → Trasmissioni passate.")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        mark.write_text(json.dumps({"channel": login}), encoding="utf-8")
+
+    def _download(self, target, args, what, timeout):
+        if not target.is_file():
+            self._check_whole_live()
+        return super()._download(target, args, what, timeout)
+
+    def _chunks(self):
+        """The 1080p chunks of the live (quality.Chunk), from quality.json when they are already known."""
+        try:
+            data = json.loads(self._quality_file.read_text(encoding="utf-8"))
             if data.get("format") == self.HD_FORMAT:
-                return data["chunks"], cache
-        except (OSError, json.JSONDecodeError, KeyError):
+                return [quality.Chunk(**c) for c in data["chunks"]]
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
             pass
         try:
             r = run_ytdlp(["-g", "-f", self.HD_FORMAT, "--match-filter", "!is_live", self.ref], timeout=120)
         except subprocess.TimeoutExpired:
             raise SourceError(f"{NOT_MEASURED}: Twitch non risponde")
         url = next((line.strip() for line in r.stdout.splitlines() if line.strip()), "")
-        if r.returncode != 0 or not url:
-            why = (self._explain(f"{r.stdout}\n{r.stderr}", "l'indirizzo della live in HD") if r.returncode
-                   else "Twitch non dà l'indirizzo della live in HD (è ancora in onda?)")
+        if r.returncode != 0:
+            why = self._reason(f"{r.stdout}\n{r.stderr}", "l'indirizzo della live in HD")
             raise SourceError(f"{NOT_MEASURED}: {why}")
+        if not url:
+            raise SourceError(f"{NOT_MEASURED}: Twitch non dà l'indirizzo della live in HD (è ancora in onda?)")
         try:
-            playlist = fetch_text(url)
-        except OSError as e:
+            chunks = quality.parse_playlist(fetch_text(url), url)
+        except NETWORK_ERRORS as e:
             raise SourceError(f"{NOT_MEASURED}: Twitch non dà l'elenco dei pezzi della live ({e})")
-        base, chunks, t, length = url.rsplit("/", 1)[0] + "/", [], 0.0, None
-        for line in playlist.splitlines():
-            line = line.strip()
-            if line.startswith("#EXTINF:"):
-                length = float(line[8:].split(",")[0])
-            elif line and not line.startswith("#") and length is not None:
-                chunks.append([round(t, 3), length, line if "://" in line else base + line, None])
-                t, length = t + length, None
+        except ValueError as e:
+            raise SourceError(f"{NOT_MEASURED}: l'elenco dei pezzi della live non si legge ({e})")
         if not chunks:
             raise SourceError(f"{NOT_MEASURED}: l'elenco dei pezzi della live è vuoto")
-        return chunks, cache
+        return chunks
 
-    def blocky_spans(self, start=0.0, end=None):
-        """Measured from the 1080p chunks overlapping start..end (each one once, then kept in quality.json);
-        consecutive chunks under LOW_MBPS are one stretch."""
-        chunks, cache = self._chunks()
-        end = math.inf if end is None else end
-        wanted = [c for c in chunks if c[0] < end and c[0] + c[1] > start]
-        missing = [c for c in wanted if c[3] is None]
+    @property
+    def _quality_file(self):
+        return self.folder / "quality.json"
 
-        def measure(chunk):
-            for _ in range(2):
-                try:
-                    return fetch_size(chunk[2])
-                except (OSError, ValueError, KeyError):
-                    continue
+    def _save(self, chunks):
+        """Keep the measured sizes, also those another run measured meanwhile (no update is lost)."""
+        try:
+            known = {c["url"]: c["size"] for c in json.loads(self._quality_file.read_text(encoding="utf-8"))["chunks"]}
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            known = {}
+        for c in chunks:
+            c.size = c.size if c.size is not None else known.get(c.url)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        part = self._quality_file.with_name(f"quality.{os.getpid()}-{uuid.uuid4().hex[:8]}.part")
+        part.write_text(json.dumps({"format": self.HD_FORMAT, "chunks": [c.to_json() for c in chunks]}),
+                        encoding="utf-8")
+        part.replace(self._quality_file)
+
+    def _second_by_second(self, chunk):
+        """The low seconds of one chunk, from the original file (downloaded once into chunks/); None when it
+        cannot be downloaded."""
+        target = self.folder / "chunks" / f"{chunk.start:011.3f}.ts"
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_name(f"{target.stem}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part")
+            try:
+                fetch_file(chunk.url, part)
+                part.replace(target)
+            except NETWORK_ERRORS:
+                part.unlink(missing_ok=True)
+                return None
+        found = quality.packets(target)
+        if not found:                       # unreadable: download it again next time
+            target.unlink(missing_ok=True)
             return None
+        return quality.low_seconds(chunk, found)
+
+    def blocky_spans(self, start=0.0, end=None, precise=False):
+        """Stretches overlapping start..end: blocks (Mbps under quality.LOW_MBPS) or not measured (mbps None).
+        The map weighs each chunk once (kept in quality.json). `precise` also reads the chunks second by
+        second, as the render does for its Segmenti."""
+        end = math.inf if end is None else end
+        chunks = self._chunks()
+        wanted = [c for c in chunks if c.overlaps(start, end)]
+        missing = [c for c in wanted if c.size is None]
         if missing:
             with concurrent.futures.ThreadPoolExecutor(16) as pool:
-                for chunk, size in zip(missing, pool.map(measure, missing)):
-                    chunk[3] = size
-            self.folder.mkdir(parents=True, exist_ok=True)
-            part = cache.with_name(f"quality.{os.getpid()}-{uuid.uuid4().hex[:8]}.part")
-            part.write_text(json.dumps({"format": self.HD_FORMAT, "chunks": chunks}), encoding="utf-8")
-            part.replace(cache)
-        unknown = [c for c in wanted if c[3] is None]
-        if unknown:
-            raise SourceError(f"{NOT_MEASURED}: Twitch non dice quanto pesano {len(unknown)} pezzi della live "
-                              f"su {len(wanted)}")
-        spans = []
-        for t, length, _, size in wanted:
-            mbps = size * 8 / 1e6 / length if length else 0.0
-            if mbps >= LOW_MBPS:
-                continue
-            if spans and abs(spans[-1][1] - t) < 0.01:
-                spans[-1] = (spans[-1][0], round(t + length, 3), min(spans[-1][2], mbps))
-            else:
-                spans.append((t, round(t + length, 3), mbps))
-        return [(a, b, round(m, 1)) for a, b, m in spans]
+                for chunk, size in zip(missing, pool.map(_size_or_none, [c.url for c in missing])):
+                    chunk.size = size
+        if missing or not self._quality_file.is_file():
+            self._save(chunks)
+        spans = quality.map_spans(wanted, start, end)
+        if precise:
+            for chunk in wanted:
+                seconds = self._second_by_second(chunk)
+                if seconds is None:
+                    spans.append(quality.Span(chunk.start, chunk.start + chunk.length, None))
+                else:
+                    spans += [s for s in seconds if quality.overlaps(s.start, s.end, start, end)]
+            spans = quality.merge(spans)
+        return spans
+
+
+def _size_or_none(url):
+    """A chunk's bytes, asked twice before giving up."""
+    for _ in range(2):
+        try:
+            return fetch_size(url)
+        except NETWORK_ERRORS:
+            continue
+    return None
 
 
 _YOUTUBE_HOST = r"(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be)"
@@ -333,8 +413,11 @@ _YOUTUBE = re.compile(rf"^(?i:https?://)?(?i:{_YOUTUBE_HOST})/"
                       r"(?:(?i:watch)\?(?:[^#]*&)?v=|(?i:shorts|live|embed)/)?([A-Za-z0-9_-]{11})(?=$|[?&#/])")
 _YOUTUBE_PLAYLIST = re.compile(rf"^(?:https?://)?{_YOUTUBE_HOST}/playlist\?", re.I)
 _TWITCH_HOST = r"(?:(?:www|go|m|clips|player)\.)?twitch\.tv"
-_TWITCH_VOD = re.compile(rf"^(?:https?://)?(?:(?:www|go|m)\.)?twitch\.tv/(?:videos|[^/?#]+/v(?:ideo)?)/(\d+)"
-                         r"(?=$|[?&#/])", re.I)
+_TWITCH_VOD = re.compile(r"^(?:https?://)?(?:"
+                         r"(?:(?:www|go|m)\.)?twitch\.tv/(?:videos|[^/?#]+/v(?:ideo)?)/"
+                         r"|player\.twitch\.tv/\?(?:[^#]*&)?video=v?"
+                         r"|(?:(?:www|go|m)\.)?twitch\.tv/[^/?#]+/schedule\?(?:[^#]*&)?vodID="
+                         r")(\d+)(?=$|[?&#/])", re.I)
 _TWITCH_CLIP = re.compile(rf"^(?:https?://)?(?:clips\.twitch\.tv/|{_TWITCH_HOST}/(?:[^/?#]+/)?clips?(?:$|[/?#])"
                           rf"|{_TWITCH_HOST}/[^?#]*[?&]filter=clips)", re.I)
 _TWITCH_ID = re.compile(r"^v?(\d{6,12})$", re.I)
@@ -352,12 +435,12 @@ def open_source(ref, base_dir, margin=DEFAULT_MARGIN):
         m = _YOUTUBE.match(ref)
         if m:
             return YouTubeSource(m.group(1), margin=margin)
-        if _TWITCH_CLIP.match(ref):
-            raise SourceError("le clip di Twitch non si usano: solo live intere, tagliate da noi. Passa il link "
-                              "della live (twitch.tv/videos/<numero>) da cui viene la clip.")
         m = _TWITCH_VOD.match(ref)
         if m:
             return TwitchSource(m.group(1), margin=margin)
+        if _TWITCH_CLIP.match(ref):
+            raise SourceError("le clip di Twitch non si usano: solo live intere, tagliate da noi. Passa il link "
+                              "della live (twitch.tv/videos/<numero>) da cui viene la clip.")
         if re.match(rf"^(?:https?://)?{_TWITCH_HOST}(?:$|/)", ref, re.I):
             raise SourceError("di Twitch serve il link di una live finita: twitch.tv/videos/<numero> (dal canale: "
                               "Video → Trasmissioni passate).")

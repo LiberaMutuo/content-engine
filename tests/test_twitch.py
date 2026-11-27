@@ -1,10 +1,12 @@
 """Fonte Twitch: VOD link or ID -> Sorgente, with a fake yt-dlp and a fake CDN for the quality map (no internet)."""
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from content_engine import sources
+from content_engine import quality, sources
 from content_engine.errors import RecipeError, SourceError
 from tests.media import make_video, probe
 from tests.test_sources import FakeYtDlp, light_calls
@@ -13,14 +15,46 @@ VOD = "https://www.twitch.tv/videos/2937619687"
 PLAYLIST = "https://cdn.test/d692_brettliftsxp_1/chunked/index-dvr.m3u8"
 
 
+def chunk_file(path, dip=False):
+    """A 10 s MPEG-TS chunk: noise (about 4 Mbps every second) or, with `dip`, flat grey from 6 to 8 s (nearly 0)."""
+    noise = "nullsrc=s=320x180:r=30:d={},geq=lum='random(1)*255':cb=128:cr=128"
+    parts = [noise.format(6), "color=c=gray:s=320x180:r=30:d=2", noise.format(2)] if dip else [noise.format(10)]
+    cmd = ["ffmpeg", "-loglevel", "error", "-y"]
+    for part in parts:
+        cmd += ["-f", "lavfi", "-i", part]
+    cmd += ["-filter_complex", "".join(f"[{k}:v]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0,"
+            "format=yuv420p[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-g", "30",
+            "-f", "mpegts", str(path)]
+    subprocess.run(cmd, check=True)
+    return path
+
+
+@pytest.fixture(scope="session")
+def chunk_files(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("chunks")
+    return {"good": chunk_file(folder / "good.ts"), "dip": chunk_file(folder / "dip.ts", dip=True)}
+
+
 class FakeCdn:
     """A VOD's 1080p60 HLS playlist: one chunk per value of `mbps` (10 s each, the last one `last` s).
-    Chunk 1 is a "-muted" one, as Twitch names chunks it silenced. `broken` chunks fail to answer."""
+    Chunk 1 is a "-muted" one, as Twitch names chunks it silenced. `broken` chunks fail to answer; downloaded,
+    every chunk is the "good" file, except the `dips` ones (a 2 s collapse at 6-8 s inside the chunk)."""
 
-    def __init__(self, mbps, last=10.0, broken=()):
-        self.mbps, self.broken = list(mbps), set(broken)
+    def __init__(self, mbps, last=10.0, broken=(), files=None, dips=()):
+        self.mbps, self.broken, self.files, self.dips = list(mbps), set(broken), files, set(dips)
         self.durations = [10.0] * (len(self.mbps) - 1) + [last]
-        self.gets, self.heads = [], []
+        self.gets, self.heads, self.downloads = [], [], []
+
+    def index(self, url):
+        assert url.startswith(PLAYLIST.rsplit("/", 1)[0] + "/")
+        return int(url.rsplit("/", 1)[1].split(".")[0].split("-")[0])
+
+    def file(self, url, path):
+        self.downloads.append(url)
+        k = self.index(url)
+        if k in self.broken:
+            raise OSError("HTTP Error 403: Forbidden")
+        shutil.copy(self.files["dip" if k in self.dips else "good"], path)
 
     def name(self, k):
         return f"{k}-muted.ts" if k == 1 else f"{k}.ts"
@@ -34,8 +68,7 @@ class FakeCdn:
 
     def size(self, url):
         self.heads.append(url)
-        assert url.startswith(PLAYLIST.rsplit("/", 1)[0] + "/")
-        k = int(url.rsplit("/", 1)[1].split(".")[0].split("-")[0])
+        k = self.index(url)
         if k in self.broken:
             raise OSError("HTTP Error 403: Forbidden")
         return int(self.mbps[k] * 1e6 / 8 * self.durations[k])
@@ -45,14 +78,19 @@ GOOD, BAD = 6.4, 0.9
 MAP = [GOOD, GOOD, 1.1, BAD, GOOD, 2.0, 1.5, GOOD]          # 80 s: blocks at 20-40 (min 0.9) and 60-70
 
 
-@pytest.fixture
-def twitch(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    yt, cdn = FakeYtDlp(duration=80.0, playlist=PLAYLIST), FakeCdn(MAP)
-    monkeypatch.setattr(sources, "run_ytdlp", yt)
+def use_cdn(monkeypatch, cdn):
     monkeypatch.setattr(sources, "fetch_text", cdn.text)
     monkeypatch.setattr(sources, "fetch_size", cdn.size)
-    return yt, cdn
+    monkeypatch.setattr(sources, "fetch_file", cdn.file)
+    return cdn
+
+
+@pytest.fixture
+def twitch(monkeypatch, tmp_path, chunk_files):
+    monkeypatch.chdir(tmp_path)
+    yt = FakeYtDlp(duration=80.0, playlist=PLAYLIST, archives=("2941427899", "2937619687"))
+    monkeypatch.setattr(sources, "run_ytdlp", yt)
+    return yt, use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files))
 
 
 # --- links ----------------------------------------------------------------------------------------------------
@@ -60,6 +98,8 @@ def twitch(monkeypatch, tmp_path):
     "https://www.twitch.tv/videos/2937619687", "https://m.twitch.tv/videos/2937619687?t=1h2m3s",
     "twitch.tv/videos/2937619687", "https://www.twitch.tv/brettliftsxp/v/2937619687", "HTTPS://WWW.TWITCH.TV/VIDEOS/2937619687",
     "https://www.twitch.tv/brettliftsxp/video/2937619687", "  2937619687 ", "v2937619687",
+    "https://player.twitch.tv/?video=v2937619687&parent=x.com", "https://www.twitch.tv/brettliftsxp/schedule?vodID=2937619687",
+    "https://www.twitch.tv/videos/2937619687?filter=clips",
 ])
 def test_every_vod_link_form_and_the_bare_id_point_to_the_same_vod(twitch, ref):
     s = sources.open_source(ref, Path.cwd())
@@ -114,6 +154,28 @@ def test_the_hd_seconds_come_from_the_1080p_rendition(twitch):
     assert "--download-sections" in call and fmt(call).startswith("1080p60") and "-N" in call
 
 
+def test_a_highlight_or_an_upload_is_refused_before_any_download(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    yt = FakeYtDlp(archives=("2941427899",))                 # the channel's whole lives: not this one
+    monkeypatch.setattr(sources, "run_ytdlp", yt)
+    s = sources.open_source(VOD, Path.cwd())
+    for fetch in (lambda: s.path, lambda: s.clip_input(10.0, 20.0)):
+        with pytest.raises(SourceError, match="live intera"):
+            fetch()
+    assert not light_calls(yt) and not any("--download-sections" in c for c in yt.calls)
+    listing = next(c for c in yt.calls if "--flat-playlist" in c)
+    assert listing[-1] == "https://www.twitch.tv/brettliftsxp/videos?filter=archives&sort=time"
+
+
+def test_the_whole_live_check_is_done_once(twitch):
+    yt, _ = twitch
+    s = sources.open_source(VOD, Path.cwd())
+    s.path
+    s.clip_input(45.0, 52.0)
+    sources.open_source(VOD, Path.cwd()).clip_input(60.0, 62.0)
+    assert sum("--flat-playlist" in c for c in yt.calls) == 1
+
+
 @pytest.mark.parametrize("error, words", [
     ("You must be logged into an account that has access to this subscriber-only content", "abbonati"),
     ("Video 2937619687 does not exist", "non esiste"),
@@ -149,11 +211,50 @@ def test_a_stretch_that_only_touches_the_asked_range_is_not_reported(twitch):
     assert sources.open_source(VOD, Path.cwd()).blocky_spans(40.0, 60.0) == []
 
 
-def test_chunks_that_do_not_answer_are_an_error_not_blocks(twitch, monkeypatch):
-    cdn = FakeCdn(MAP, broken={4})
-    monkeypatch.setattr(sources, "fetch_size", cdn.size)
-    with pytest.raises(SourceError, match="qualità"):
+def test_a_chunk_that_does_not_answer_is_unmeasured_and_the_other_marks_stay(twitch, monkeypatch, chunk_files):
+    use_cdn(monkeypatch, FakeCdn(MAP, broken={4}, files=chunk_files))
+    assert sources.open_source(VOD, Path.cwd()).blocky_spans() == [(20.0, 40.0, 0.9), (40.0, 50.0, None),
+                                                                  (60.0, 70.0, 1.5)]
+    use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files))           # answers later: measured then
+    assert sources.open_source(VOD, Path.cwd()).blocky_spans() == [(20.0, 40.0, 0.9), (60.0, 70.0, 1.5)]
+
+
+def test_a_chunk_without_a_size_is_unmeasured_not_a_crash(monkeypatch):
+    class NoLength:
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(sources.urllib.request, "urlopen", lambda *a, **k: NoLength())
+    with pytest.raises(ValueError):
+        sources.fetch_size("https://cdn.test/0.ts")
+
+
+def test_the_playlist_is_read_whatever_its_chunk_addresses_look_like():
+    text = "#EXTM3U\n#EXTINF:10.000,\n0.ts\n#EXTINF:0.000,\nempty.ts\n\n#EXTINF:4.5,title\n/other/1.ts\n" \
+           "#EXTINF:10,\nhttps://cdn2.test/2.ts\n#EXT-X-ENDLIST\n"
+    chunks = quality.parse_playlist(text, "https://cdn.test/vod/chunked/index-dvr.m3u8")
+    assert [(c.start, c.length, c.url) for c in chunks] == [
+        (0.0, 10.0, "https://cdn.test/vod/chunked/0.ts"), (10.0, 4.5, "https://cdn.test/other/1.ts"),
+        (14.5, 10.0, "https://cdn2.test/2.ts")]
+    with pytest.raises(ValueError):
+        quality.parse_playlist("#EXTINF:,\n0.ts\n", "https://cdn.test/a.m3u8")
+
+
+def test_a_playlist_that_cannot_be_read_is_an_error_in_plain_italian(twitch, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_text", lambda url: "#EXTM3U\n#EXTINF:abc,\n0.ts\n")
+    with pytest.raises(SourceError, match="qualità HD non misurata"):
         sources.open_source(VOD, Path.cwd()).blocky_spans()
+
+
+def test_second_by_second_a_short_dip_is_found_and_widened(chunk_files):
+    chunk = quality.Chunk(50.0, 10.0, "https://cdn.test/5.ts")
+    assert quality.low_seconds(chunk, quality.packets(chunk_files["good"])) == []
+    (span,) = quality.low_seconds(chunk, quality.packets(chunk_files["dip"]))
+    assert (span.start, span.end) == (55.0, 59.0) and span.mbps < 0.5
 
 
 def test_a_file_and_a_youtube_link_have_no_quality_map(twitch, tmp_path):
@@ -181,6 +282,17 @@ def test_the_shortlist_of_a_vod_marks_the_blocky_stretches(twitch, tmp_path, mon
     assert any(c["blocky"] for c in data["candidates"])
     md = (tmp_path / "work" / "brett" / "SHORTLIST.md").read_text()
     assert "a quadretti" in md and "0:20–0:40" in md and "0,9 Mbps" in md
+
+
+def test_the_shortlist_reports_the_stretches_it_could_not_measure(twitch, tmp_path, monkeypatch, chunk_files):
+    from content_engine import shortlist as sl
+    fake_words(monkeypatch, sl)
+    use_cdn(monkeypatch, FakeCdn(MAP, broken={4}, files=chunk_files))
+    sl.make_shortlist(sources.open_source(VOD, Path.cwd()), "brett", "campagna")
+    data = json.loads((tmp_path / "work" / "brett" / "shortlist.json").read_text())
+    assert data["blocky"] == [[20.0, 40.0, 0.9], [60.0, 70.0, 1.5]] and data["unmeasured"] == [[40.0, 50.0]]
+    md = (tmp_path / "work" / "brett" / "SHORTLIST.md").read_text()
+    assert "0:20–0:40" in md and "non misurat" in md
 
 
 def test_the_shortlist_of_a_file_says_nothing_about_blocks(twitch, tmp_path, monkeypatch):
@@ -241,17 +353,52 @@ def test_render_of_a_vod_cuts_good_seconds_in_hd(twitch, tmp_path):
     assert not any("qualità" in n for n in result.notices)
 
 
-def test_when_the_quality_cannot_be_measured_the_render_goes_on_and_says_so(twitch, tmp_path, monkeypatch):
+def test_the_render_does_not_cut_seconds_whose_quality_is_unknown(twitch, tmp_path, monkeypatch, chunk_files):
     from content_engine.render import render
-    monkeypatch.setattr(sources, "fetch_size", FakeCdn(MAP, broken={4}).size)
-    result = render(recipe(tmp_path, [[41.0, 52.0]]))
-    assert any("qualità" in n and "guarda" in n.lower() for n in result.notices)
+    yt, _ = twitch
+    use_cdn(monkeypatch, FakeCdn(MAP, broken={4}, files=chunk_files))
+    with pytest.raises(SourceError, match="non misurat"):
+        render(recipe(tmp_path, [[41.0, 52.0]]))
+    assert not any("--download-sections" in c for c in yt.calls)
 
 
-def test_when_the_quality_cannot_be_measured_the_shortlist_says_so(twitch, tmp_path, monkeypatch):
+def test_blocks_are_reported_even_when_another_segment_is_unknown(twitch, tmp_path, monkeypatch, chunk_files):
+    from content_engine.render import render
+    use_cdn(monkeypatch, FakeCdn(MAP, broken={4}, files=chunk_files))
+    with pytest.raises(RecipeError, match="quadretti"):
+        render(recipe(tmp_path, [[41.0, 42.5], [31.0, 38.0]]))
+
+
+def test_when_nothing_can_be_measured_the_render_stops(twitch, tmp_path, monkeypatch):
+    from content_engine.render import render
+    yt, _ = twitch
+    yt.playlist = ""                                          # Twitch gives no address for the HD
+    with pytest.raises(SourceError, match="qualità HD non misurata"):
+        render(recipe(tmp_path, [[41.0, 52.0]]))
+    assert not any("--download-sections" in c for c in yt.calls)
+
+
+def test_when_the_map_cannot_be_made_the_shortlist_says_so(twitch, tmp_path, monkeypatch):
     from content_engine import shortlist as sl
+    yt, _ = twitch
     fake_words(monkeypatch, sl)
-    monkeypatch.setattr(sources, "fetch_size", FakeCdn(MAP, broken={4}).size)
+    yt.playlist = ""
     sl.make_shortlist(sources.open_source(VOD, Path.cwd()), "brett", "campagna")
     md = (tmp_path / "work" / "brett" / "SHORTLIST.md").read_text()
-    assert "attenzione: qualità HD non misurata" in md
+    assert "attenzione: qualità HD non misurata" in md and ".." not in md
+
+
+def test_a_short_collapse_inside_a_good_chunk_is_refused_to_the_second(twitch, tmp_path, monkeypatch, chunk_files):
+    from content_engine.render import render
+    use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files, dips={5}))      # the map says chunk 5 is fine (2.0 Mbps)
+    with pytest.raises(RecipeError, match="quadretti") as e:
+        render(recipe(tmp_path, [[52.0, 56.2]]))
+    assert "0:55–0:59" in str(e.value)
+    assert render(recipe(tmp_path, [[50.5, 54.0]])).clip.is_file()     # the same chunk, clear of the dip
+
+
+def test_a_segment_that_ends_just_before_a_blocky_chunk_is_refused(twitch, tmp_path):
+    from content_engine.render import render
+    with pytest.raises(RecipeError, match="quadretti"):
+        render(recipe(tmp_path, [[12.0, 19.8]]))
+    assert render(recipe(tmp_path, [[12.0, 19.4]])).clip.is_file()

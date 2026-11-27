@@ -18,18 +18,22 @@ class FakeYtDlp:
     With `timecode`, HD sections are 640x360 and their red level shows the Sorgente second (25 x (s mod 10))."""
 
     def __init__(self, error=None, duration=60.0, hd_end=None, timecode=False, stdout="", delay=0.0,
-                 playlist="https://cdn.test/video/index.m3u8"):
+                 playlist="https://cdn.test/video/index.m3u8", archives=()):
         self.calls, self.error, self.duration = [], error, duration
         self.hd_end, self.timecode, self.stdout, self.delay = hd_end, timecode, stdout, delay
-        self.playlist = playlist
+        self.playlist, self.archives = playlist, archives
 
     def __call__(self, args, timeout=None):
         import time
         self.calls.append(args)
         if self.error:
             return subprocess.CompletedProcess(args, 1, "", f"ERROR: [youtube] abc: {self.error}")
+        if "--flat-playlist" in args:          # a Twitch channel's whole lives
+            return subprocess.CompletedProcess(args, 0, json.dumps(
+                {"entries": [{"id": f"v{a}", "url": f"https://www.twitch.tv/videos/{a}"} for a in self.archives]}), "")
         if "-J" in args:
-            return subprocess.CompletedProcess(args, 0, json.dumps({"duration": self.duration}), "")
+            return subprocess.CompletedProcess(args, 0, json.dumps(
+                {"duration": self.duration, "uploader_id": "brettliftsxp"}), "")
         if "-g" in args:
             return subprocess.CompletedProcess(args, 0, self.playlist + "\n", "")
         if self.stdout:
