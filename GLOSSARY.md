@@ -4,12 +4,14 @@ Le parole del progetto. Nei ticket, nei test e nel codice si usano questi termin
 
 - **Fonte** (`source`): da dove arriva il materiale: file caricato, link YouTube, VOD Twitch. Ogni fonte ha un adattatore che consegna un **Sorgente**.
 - **Sorgente** (`source_file`): il file mp4 locale su cui lavora il motore, qualunque sia la fonte.
-- **Trascrizione** (`transcript`): le parole del Sorgente con i tempi di inizio e fine di ognuna, nella lingua del video.
+- **Trascrizione** (`transcript`): le parole del Sorgente con i tempi di inizio e fine di ognuna, nella lingua del video (rilevata, oppure indicata nella Ricetta quando il rilevamento sbaglia).
+- **Segmento** (`segment`): un tratto `[inizio, fine]` del Sorgente, in secondi, che entra nella Clip; la Clip è la sequenza dei Segmenti.
+- **Base dei diritti** (`rights`): perché possiamo usare il Sorgente: `campagna`, `cliente` o `proprio`. Senza, il motore non lavora.
 - **Momento** (`moment`): un tratto del Sorgente che può diventare una clip, con inizio, fine e il motivo per cui funziona.
 - **Shortlist**: l'elenco dei Momenti candidati, con un'anteprima a fotogrammi per ognuno, da cui si scelgono le clip.
 - **Ricetta** (`recipe`): il file JSON che descrive una clip: tagli, layout, hook, note, domanda finale, effetti, profilo.
 - **Clip**: il video verticale 1080×1920 montato da una Ricetta.
-- **Hook**: la scritta in alto nei primi secondi; massimo 8 parole e sempre vera rispetto alla clip.
+- **Hook**: la scritta in alto che apre la Clip e resta fino alla Domanda finale (o fino alla fine); massimo 8 parole, una parola d'accento tra `*asterischi*`, sempre vera rispetto alla Clip.
 - **Note** (`notes`): 1–2 righe di racconto nostro sopra la clip: contesto o giudizio, mai una ripetizione dei sottotitoli.
 - **Domanda finale** (`ask`): la domanda a schermo alla fine della clip, specifica sul contenuto.
 - **Cancello** (`gate`): l'insieme di controlli automatici e a vista che una Clip deve superare per essere consegnata. Meglio zero clip che una clip debole.

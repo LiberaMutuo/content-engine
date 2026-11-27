@@ -1,0 +1,17 @@
+"""Errors the engine shows to Bogdan: every message is plain Italian and says what to do."""
+
+
+class EngineError(Exception):
+    """Base for every error the command line prints instead of a traceback."""
+
+
+class RecipeError(EngineError):
+    """A Ricetta that cannot be used."""
+
+
+class SourceError(EngineError):
+    """A Fonte that cannot give a Sorgente."""
+
+
+class RenderError(EngineError):
+    """ffmpeg or the transcription failed while making the Clip."""
