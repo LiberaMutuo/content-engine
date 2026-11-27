@@ -6,7 +6,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from content_engine.captions import H, W, clip_words, write_ass
+from content_engine import reframe
+from content_engine.captions import CAPTION_Y, H, W, clip_words, write_ass
 from content_engine.errors import RecipeError, RenderError
 from content_engine.media import streams
 from content_engine.sources import DEFAULT_MARGIN, open_source
@@ -99,11 +100,15 @@ def level(master, clip, max_tries=6):
     return best[1], best[2]
 
 
-def _master_command(inputs, has_audio, ass_name, master):
+CENTRE_CROP = f"crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS}"
+
+
+def _master_command(inputs, has_audio, ass_name, master, picture=CENTRE_CROP):
     """One input per Segmento, seeked by ffmpeg: decoding only what each cut needs keeps memory flat even
     when the preview comes from far ahead in the Sorgente. `inputs` are `(file, offset, a, b)`: the Segmento
     a..b (Sorgente time) inside the best-quality file for it (the file itself, or an HD section of a link),
-    which starts at Sorgente time `offset`."""
+    which starts at Sorgente time `offset`. `picture` turns the joined video into the 1080x1920 frame
+    (a centre crop, or a reframing from content_engine.reframe)."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error"]
     for part, offset, a, b in inputs:
         cmd += ["-ss", f"{a - offset:.3f}", "-to", f"{b - offset:.3f}", "-i", str(part)]
@@ -118,8 +123,7 @@ def _master_command(inputs, has_audio, ass_name, master):
             parts.append(f"[{i}:a]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
             labels.append(f"[a{i}]")
     parts.append("".join(labels) + f"concat=n={n}:v=1:a={int(has_audio)}" + ("[vc][ac]" if has_audio else "[vc]"))
-    parts.append(f"[vc]crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},"
-                 f"ass={ass_name}[vout]")
+    parts.append(f"[vc]{picture},ass={ass_name}[vout]")
     cmd += ["-filter_complex", ";".join(parts), "-map", "[vout]"]
     cmd += ["-map", "[ac]" if has_audio else f"{n}:a"]
     duration = sum(b - a for _, _, a, b in inputs)
@@ -175,6 +179,37 @@ def _transcript(source, s, recipe, inputs):
     return data
 
 
+def _picture(recipe, inputs, cmd_file, notices):
+    """The filter that makes the vertical frame, and the caption height that goes with it. Writes the crop
+    moves (ffmpeg sendcmd) to `cmd_file` when the crop follows a face."""
+    if recipe.reframe == "center":
+        return CENTRE_CROP, CAPTION_Y
+    first = inputs[0][0]
+    src_w, src_h = reframe._frame_size(first)
+    samples = reframe.detect_faces(inputs)
+    duration = sum(b - a for _, _, a, b in inputs)
+    if recipe.reframe == "stack":
+        panels = reframe.plan_stack(samples, src_w, src_h)
+        if panels:
+            (x0, y0, w0, h0), (x1, y1, w1, h1) = panels
+            half = H // 2
+            return (f"split=2[top][bottom];[top]crop={w0}:{h0}:{x0}:{y0},scale={W}:{half}[p0];"
+                    f"[bottom]crop={w1}:{h1}:{x1}:{y1},scale={W}:{half}[p1];[p0][p1]vstack,setsar=1,fps={FPS}"), half
+        notices.append("reframe stack: si vede una sola persona, il ritaglio segue il suo volto")
+    plan = (reframe.plan_follow if recipe.reframe == "stack" else reframe.plan_speaker)(samples, src_w, src_h, duration)
+    if not plan.found:
+        notices.append("reframe: nessun volto trovato, ritaglio al centro")
+    lines, last = [], None
+    for frame, (x, y) in enumerate(plan.positions):
+        if (x, y) != last:
+            lines.append(f"{frame / reframe.FPS:.3f} crop@rf x {x}, crop@rf y {y};")
+            last = (x, y)
+    cmd_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    x0, y0 = plan.positions[0]
+    return (f"sendcmd=f={cmd_file.name},crop@rf=w={plan.crop_w}:h={plan.crop_h}:x={x0}:y={y0},"
+            f"scale={W}:{H},setsar=1,fps={FPS}"), CAPTION_Y
+
+
 def render(recipe, margin=DEFAULT_MARGIN):
     """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (hook and captions).
     Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
@@ -204,11 +239,16 @@ def render(recipe, margin=DEFAULT_MARGIN):
         t += b - a
         cuts.append(round(t, 3))
     ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
-    write_ass(out_dir / ass_name, clip_words(transcript["words"], recipe.segments), recipe.hook, recipe.duration,
-              cuts)
-
+    cmd_file = out_dir / f"{recipe.id}.reframe.cmd"
     master = (work_dir / "master.mov").resolve()
-    _run(_master_command(inputs, s.audio is not None, ass_name, master), "montare la clip", cwd=out_dir)
+    try:
+        picture, caption_y = _picture(recipe, inputs, cmd_file, notices)
+        write_ass(out_dir / ass_name, clip_words(transcript["words"], recipe.segments), recipe.hook,
+                  recipe.duration, cuts, caption_y)
+        _run(_master_command(inputs, s.audio is not None, ass_name, master, picture), "montare la clip",
+             cwd=out_dir)
+    finally:
+        cmd_file.unlink(missing_ok=True)
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
         if level(master, clip) is None and s.audio is not None:
