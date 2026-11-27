@@ -1,13 +1,13 @@
 """The Ricetta: one JSON file describing one Clip. Loaded and checked here, with errors in plain Italian."""
 import json
-import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from content_engine.errors import RecipeError
+from content_engine.ids import is_valid_id
 
 RIGHTS = ("campagna", "cliente", "proprio")
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
+KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript"}
 
 
 @dataclass
@@ -20,10 +20,19 @@ class Recipe:
     hook: str = ""
     language: str | None = None
     transcript: Path | None = None
+    ignored: list = field(default_factory=list)     # keys the engine does not use (yet)
 
     @property
     def duration(self):
         return sum(b - a for a, b in self.segments)
+
+
+def rights_problem(rights):
+    """The message for a missing or wrong base dei diritti."""
+    if rights in (None, ""):
+        return ("manca la base dei diritti: indica campagna, cliente o proprio "
+                "(\"rights\" nella ricetta, --diritti nella shortlist). Senza diritti il motore non lavora.")
+    return f"base dei diritti non valida: {rights!r}. Valori ammessi: {', '.join(RIGHTS)}."
 
 
 def _check_segment(seg):
@@ -47,10 +56,9 @@ def load_recipe(path):
 
     rights = data.get("rights")
     if rights not in RIGHTS:
-        raise RecipeError("manca la base dei diritti: nella ricetta \"rights\" deve essere "
-                          f"{', '.join(RIGHTS)} (trovato: {rights!r}). Senza diritti il motore non lavora.")
+        raise RecipeError(rights_problem(rights))
     clip_id = data.get("id")
-    if not isinstance(clip_id, str) or not _ID.match(clip_id):
+    if not is_valid_id(clip_id):
         raise RecipeError(f"\"id\" non valido: {clip_id!r} (solo lettere, numeri, _ e -, senza spazi né /)")
     if not data.get("source"):
         raise RecipeError("nella ricetta manca \"source\" (il file video di partenza)")
@@ -64,4 +72,5 @@ def load_recipe(path):
     transcript = data.get("transcript")
     return Recipe(id=clip_id, source=str(data["source"]), base_dir=path.parent.resolve(), rights=rights,
                   segments=[_check_segment(s) for s in segments], hook=hook, language=data.get("language"),
-                  transcript=(path.parent / transcript).resolve() if transcript else None)
+                  transcript=(path.parent / transcript).resolve() if transcript else None,
+                  ignored=sorted(set(data) - KNOWN_KEYS))

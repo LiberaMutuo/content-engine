@@ -21,15 +21,15 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 ## Comandi
 - Preparazione di una sessione nuova: `./setup.sh` (aggiungi `--blender` solo se serve Blender: scarica ~400 MB).
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
-- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con hook e sottotitoli). La Trascrizione si salva una volta per video in `work/transcripts/` ed è condivisa da shortlist e render; si rifà se cambia il video o la lingua forzata. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
+- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con hook e sottotitoli). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
 - Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
 
 ## Procedura: dal video lungo alle clip
 Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
 
 1. **Shortlist**: `python3 -m content_engine shortlist <video> --diritti campagna|cliente|proprio [--id slug] [--lingua it]`.
-   Scrive in `work/<id>/` `SHORTLIST.md`, un'anteprima `cand_NN.png` per candidato e `shortlist.json`. Leggi le righe `attenzione:`: se la lingua è incerta, rilancia con `--lingua`.
-   Tempi su CPU (2 core, misura del 27/11/2026 su una live vera): 30 minuti in 132 s, picco di memoria 1,5 GB; una live di 3 ore ≈ 13 minuti. Sopra i 30 minuti di video il modello `base` si sceglie da solo.
+   Scrive in `work/<id>/` `SHORTLIST.md`, un'anteprima `cand_NN.png` per candidato e `shortlist.json` (con le parole e i loro tempi, campo `words`). Leggi le righe `attenzione:`: se la lingua è incerta, rilancia con `--lingua` e poi metti la stessa lingua in `language` nelle ricette.
+   Tempi su CPU (2 core, misurati il 27/11/2026 su live vere): 30 minuti in 132 s; **3 ore e 10 minuti in 762 s (12,7 minuti)**, picco di memoria 1,4 GB. Una seconda shortlist sullo stesso video riusa la trascrizione. Sopra i 30 minuti di video il modello `base` si sceglie da solo.
 2. **Scelta**: leggi `SHORTLIST.md` e **guarda ogni `cand_NN.png`**. Il punteggio ordina, non decide: decidi tu leggendo il testo. Scegli **fino a 3** Momenti; **meglio zero clip che una clip debole**. Ogni Momento deve:
    - avere un payoff vero: una frase netta, un numero che sorprende, una storia con una svolta, una battuta, un'azione che si vede;
    - avere senso entro 2 secondi, senza bisogno di contesto;
@@ -37,9 +37,9 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
    Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
 3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e guarda la clip prima di consegnarla.
    - `source`: il percorso assoluto del video, come lo riporta `SHORTLIST.md`.
-   - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio. **Taglia i tratti morti** che la Shortlist elenca (pause e muti) spezzando i segmenti. Chiudi sulla frase finale forte.
+   - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato, mentre nel gameplay guarda l'anteprima: se c'è azione, tienilo (l'accelerazione arriva con il ticket 07). Chiudi sulla frase finale forte.
    - `hook`: massimo 8 parole, una sola `*parola*` d'accento, **vero rispetto alla clip**; meglio se apre una domanda che la clip chiude.
-   - Note e Domanda finale: il motore le monta dal ticket 07; fino ad allora scrivile nel messaggio di consegna.
+   - Note e Domanda finale: il motore le monta dal ticket 07; fino ad allora scrivile nel messaggio di consegna (se le metti nella ricetta, il render avvisa che le ignora).
 
 ## Ricetta minima
 ```json

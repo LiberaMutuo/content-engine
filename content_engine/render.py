@@ -8,8 +8,10 @@ from pathlib import Path
 
 from content_engine.captions import H, W, clip_words, write_ass
 from content_engine.errors import RecipeError, RenderError
+from content_engine.media import streams
 from content_engine.sources import source_file
-from content_engine.transcript import language_notice, load_transcript, transcript_for
+from content_engine.transcript import (LONG_SOURCE, cached_transcript, language_notice, load_transcript,
+                                      transcribe_segments, transcript_for)
 
 TARGET_LUFS = -14.0
 LUFS_TOLERANCE = 0.7
@@ -17,12 +19,6 @@ MAX_TRUE_PEAK = -1.0
 SILENT_LUFS = -60.0
 FPS = 30
 END_SLACK = 0.05            # containers round durations: a Segmento may end this much past the stream
-
-
-@dataclass
-class Streams:
-    video: float            # seconds of video
-    audio: float | None     # seconds of audio, None when the Sorgente has no audio track
 
 
 @dataclass
@@ -40,31 +36,6 @@ def _run(cmd, what, cwd=None):
         tail = "\n".join(r.stderr.strip().splitlines()[-6:]) or f"codice di uscita {r.returncode}"
         raise RenderError(f"ffmpeg non è riuscito a {what}:\n{tail}")
     return r
-
-
-def streams(path):
-    """Video and audio durations of the Sorgente, stream by stream (the container keeps only the longest)."""
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration",
-                        "-of", "json", str(path)], capture_output=True, text=True)
-    try:
-        data = json.loads(r.stdout)
-        container = float(data["format"]["duration"])
-    except (json.JSONDecodeError, KeyError, ValueError):
-        raise RenderError(f"non riesco a leggere il sorgente {Path(path).name}: è un video valido?")
-
-    def length(kind):
-        found = [s for s in data.get("streams", []) if s.get("codec_type") == kind]
-        if not found:
-            return None
-        try:
-            return float(found[0]["duration"])
-        except (KeyError, ValueError):      # mkv/webm: no per-stream duration
-            return container
-
-    video = length("video")
-    if video is None:
-        raise RenderError(f"il sorgente {Path(path).name} non ha video")
-    return Streams(video=video, audio=length("audio"))
 
 
 def check_segments(segments, s):
@@ -155,18 +126,40 @@ def _master_command(source, segments, has_audio, ass_name, master):
     return cmd
 
 
+def _transcript(source, s, recipe):
+    """Short Sorgenti: the whole shared Trascrizione. Long ones (lives): only the Segmenti, with the better
+    model, in the language of the Shortlist's Trascrizione when there is one."""
+    if s.usable <= LONG_SOURCE:
+        return transcript_for(source, recipe.language)
+    work = Path("work") / recipe.id / "segments_transcript.json"
+    known = recipe.language or (cached_transcript(source) or {}).get("language")
+    key = {"source": str(source), "size": source.stat().st_size, "mtime": source.stat().st_mtime_ns,
+           "segments": recipe.segments, "language": known}
+    if work.is_file():
+        data = json.loads(work.read_text(encoding="utf-8"))
+        if data.get("key") == key:
+            return data
+    data = {**transcribe_segments(source, recipe.segments, language=known), "key": key}
+    work.parent.mkdir(parents=True, exist_ok=True)
+    work.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
 def render(recipe):
     """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (hook and captions).
     Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
     source = source_file(recipe.source, recipe.base_dir)
     s = streams(source)
+    if s.video is None:
+        raise RenderError(f"il sorgente {source.name} non ha video")
     check_segments(recipe.segments, s)
     notices = []
 
+    notices += [f"campo della ricetta non usato (ancora): \"{k}\"" for k in recipe.ignored]
     if recipe.transcript:
         transcript = load_transcript(recipe.transcript)
     elif s.audio is not None:
-        transcript = transcript_for(source, recipe.language)
+        transcript = _transcript(source, s, recipe)
         note = language_notice(transcript, recipe.language)
         if note:
             notices.append(note)

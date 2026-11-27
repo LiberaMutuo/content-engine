@@ -5,16 +5,28 @@ import json
 import re
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from content_engine.errors import RenderError
+from content_engine.errors import RecipeError, RenderError
+from content_engine.ids import is_valid_id
+from content_engine.media import streams
 from content_engine.moments import build_shortlist, mmss
-from content_engine.render import streams
-from content_engine.transcript import language_notice, transcript_for
+from content_engine.transcript import cache_path, language_notice, transcript_for
 
 PREVIEW_FRAMES = 6
 CELL_W = 320
+DEAD_LABELS = {
+    "mute": "silenzio (da tagliare)",
+    "no_speech": "senza parole (nel parlato tagliala; nel gameplay guarda l'anteprima: se c'è azione, accelera)",
+}
+
+
+@dataclass
+class ShortlistResult:
+    markdown: Path
+    candidates: int
+    notice: str | None
 
 
 def say(text):
@@ -85,42 +97,51 @@ def _markdown(meta, cands):
              f"- Sorgente: `{meta['source']}` ({mmss(meta['duration'])})",
              f"- Diritti: {meta['rights']}",
              f"- Lingua: {meta['language']} · modello Whisper: {meta['model']}",
+             f"- Trascrizione intera: `{meta['transcript']}`",
+             "- Parole con i tempi di ogni candidato: `shortlist.json`, campo `words` (per tagliare i segmenti "
+             "sulle parole e saltare i tratti morti).",
              f"- Candidati: {len(cands)}, dal più forte. Come scegliere e scrivere le ricette: `CLAUDE.md`.", ""]
     if meta.get("notice"):
         lines += [f"> attenzione: {meta['notice']}", ""]
     for n, c in enumerate(cands, 1):
+        dead = ", ".join(f"{DEAD_LABELS[k]} {a}→{b} ({b - a:.1f} s)" for a, b, k in c.dead) or "nessuno"
         lines += [f"## {n:02d} · {mmss(c.start)}–{mmss(c.end)} ({c.end - c.start:.0f} s) · punteggio {c.score}", "",
                   f"- Secondi nel sorgente: **{c.start} → {c.end}**",
                   f"- Motivo: {c.reason}",
-                  f"- Tratti morti: " + (", ".join(f"{k} {a}→{b} ({b - a:.1f} s)" for a, b, k in c.dead) or "nessuno"),
+                  f"- Tratti morti: {dead}",
                   f"- Anteprima: `cand_{n:02d}.png`", "", f"> {c.text}", ""]
     return "\n".join(lines)
 
 
-def make_shortlist(source, clip_id, rights, language=None, max_candidates=12, work_root=Path("work")):
-    """Write work/<id>/SHORTLIST.md, shortlist.json and cand_NN.png for `source`.
-    Returns (SHORTLIST.md path, language notice or None, number of candidates)."""
+def make_shortlist(source, shortlist_id, rights, language=None, max_candidates=12, work_root=Path("work")):
+    """Write work/<id>/SHORTLIST.md, shortlist.json and cand_NN.png for the Sorgente `source`."""
+    if not is_valid_id(shortlist_id):
+        raise RecipeError(f"--id non valido: {shortlist_id!r} (solo lettere, numeri, _ e -, senza spazi né /)")
     s = streams(source)
     if s.audio is None:
         raise RenderError("il sorgente è senza audio: senza parlato non ci sono momenti da cercare")
+    if s.video is None:
+        raise RenderError("il sorgente non ha video: servono le immagini per le anteprime")
+    duration = s.usable
     say("trascrizione...")
     transcript = transcript_for(source, language)
     say("volume e cambi di scena...")
     loud, scenes = loudness_track(source), scene_changes(source)
-    cands = build_shortlist(transcript["words"], loud, duration=min(s.video, s.audio), scenes=scenes,
+    cands = build_shortlist(transcript["words"], loud, duration=duration, scenes=scenes,
                             max_candidates=max_candidates)
-    out = work_root / clip_id
+    out = work_root / shortlist_id
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("cand_*.png"):
         old.unlink()
     say(f"anteprime di {len(cands)} candidati...")
     for n, c in enumerate(cands, 1):
         preview_sheet(source, n, c, out / f"cand_{n:02d}.png")
-    meta = {"id": clip_id, "source": str(source), "duration": min(s.video, s.audio), "rights": rights,
+    meta = {"id": shortlist_id, "source": str(source), "duration": duration, "rights": rights,
             "language": transcript["language"], "model": transcript.get("model"),
+            "transcript": str(cache_path(source, transcript["key"]["forced_language"]).resolve()),
             "notice": language_notice(transcript, language)}
     (out / "shortlist.json").write_text(json.dumps({**meta, "candidates": [asdict(c) for c in cands]},
                                                    ensure_ascii=False, indent=1), encoding="utf-8")
     md = out / "SHORTLIST.md"
     md.write_text(_markdown(meta, cands), encoding="utf-8")
-    return md, meta.get("notice"), len(cands)
+    return ShortlistResult(markdown=md, candidates=len(cands), notice=meta["notice"])

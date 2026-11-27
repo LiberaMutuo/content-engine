@@ -80,3 +80,43 @@ def test_shortlist_of_a_silent_source_says_there_is_nothing_to_find(tmp_path):
     r = run("shortlist", "sorgente.mp4", "--diritti", "proprio", cwd=tmp_path)
     assert r.returncode == 1
     assert "senza audio" in r.stderr.lower() and "Traceback" not in r.stderr
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--diritti", "mio"], "non valida"),
+    (["--diritti", "proprio", "--id", "../fuori"], "--id"),
+])
+def test_wrong_rights_and_ids_stop_with_a_plain_message(tmp_path, args, message):
+    make_video(tmp_path / "sorgente.mp4", secs=3.0)
+    r = run("shortlist", "sorgente.mp4", *args, cwd=tmp_path)
+    assert r.returncode == 1
+    assert message in r.stderr and "Traceback" not in r.stderr
+    assert not (tmp_path.parent / "fuori").exists()
+
+
+def test_each_candidate_carries_its_words_with_times(talk):
+    cands = json.loads((talk[0] / "work" / "prova" / "shortlist.json").read_text())["candidates"]
+    for c in cands:
+        assert c["words"] and all(c["start"] <= w[0] < c["end"] for w in c["words"])
+    assert "shortlist.json" in (talk[0] / "work" / "prova" / "SHORTLIST.md").read_text()
+
+
+def test_a_forced_language_shortlist_is_reused_by_a_render_without_language(tmp_path):
+    make_video(tmp_path / "sorgente.mp4", secs=7.0, audio=FIXTURES / "speech_it.opus")
+    assert run("shortlist", "sorgente.mp4", "--diritti", "proprio", "--lingua", "it", cwd=tmp_path).returncode == 0
+    cache = sorted((tmp_path / "work" / "transcripts").glob("*.json"))
+    before = [p.stat().st_mtime_ns for p in cache]
+    (tmp_path / "r.json").write_text(json.dumps({"id": "c1", "source": "sorgente.mp4", "rights": "proprio",
+                                                 "segments": [[0.0, 5.0]]}))
+    r = run("render", "r.json", cwd=tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [p.stat().st_mtime_ns for p in sorted((tmp_path / "work" / "transcripts").glob("*.json"))] == before
+
+
+def test_render_warns_about_recipe_fields_it_does_not_use_yet(tmp_path):
+    make_video(tmp_path / "sorgente.mp4", secs=3.0, silent=True)
+    (tmp_path / "r.json").write_text(json.dumps({"id": "c1", "source": "sorgente.mp4", "rights": "proprio",
+                                                 "segments": [[0.0, 2.0]], "notes": [], "ask": {}}))
+    r = run("render", "r.json", cwd=tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert '"ask"' in r.stdout and '"notes"' in r.stdout

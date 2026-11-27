@@ -2,17 +2,20 @@
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 from content_engine.errors import RecipeError, RenderError
+from content_engine.ids import slug
+from content_engine.media import streams
 
-SHORT_MODEL = "small"           # better words, for Sorgenti up to LONG_SOURCE
-LONG_MODEL = "base"             # ~3x faster on CPU, for lives and long podcasts
+SHORT_MODEL = "small"           # better words: Sorgenti up to LONG_SOURCE, and the Segmenti of every Clip
+LONG_MODEL = "base"             # 2.6x faster on CPU (10 min of live: 34 s vs 89 s), for lives and long podcasts
 LONG_SOURCE = 30 * 60
-CHUNK = 20 * 60                 # long audio is transcribed 20 minutes at a time: memory stays flat
+CHUNK = 20 * 60                 # long audio goes 20 minutes at a time: memory stays flat
+OVERLAP = 10.0                  # each piece hears this much past its borders, so border words keep their context
+LOCK_WORDS = 15                 # the language is fixed by the first piece with this many words, detected surely
 UNSURE_LANGUAGE = 0.6
 CACHE_DIR = Path("work") / "transcripts"
 
@@ -29,7 +32,7 @@ def model_for(duration):
 def _load_audio(path, start=0.0, length=None):
     """16 kHz mono float32 samples, decoded by ffmpeg (faster-whisper's own decoder breaks with newer PyAV)."""
     import numpy as np
-    cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{start:.3f}"]
+    cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{max(0.0, start):.3f}"]
     if length:
         cmd += ["-t", f"{length:.3f}"]
     cmd += ["-i", str(path), "-vn", "-f", "f32le", "-ac", "1", "-ar", "16000", "-"]
@@ -39,35 +42,63 @@ def _load_audio(path, start=0.0, length=None):
     return np.frombuffer(r.stdout, dtype=np.float32).copy()
 
 
-def _audio_duration(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                       capture_output=True, text=True)
-    try:
-        return float(r.stdout.strip())
-    except ValueError:
-        raise RenderError(f"non riesco a leggere la durata di {Path(path).name}")
+def _audio_seconds(path):
+    s = streams(path)
+    if s.audio is None:
+        raise RenderError(f"{Path(path).name} non ha audio da trascrivere")
+    return s.audio
+
+
+def _transcribe_spans(media, spans, language, model, progress=None):
+    """Transcribe each `(keep_from, keep_to)` span of `media`, hearing OVERLAP seconds around it, and keep the
+    words that start inside the span. The language is fixed by the first span with LOCK_WORDS words detected
+    with confidence (a silent intro or music does not decide it); `language` forces it from the start."""
+    from faster_whisper import WhisperModel
+    whisper = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+    words, locked, locked_p, best = [], language, None, (None, 0.0)
+    for keep_from, keep_to in spans:
+        heard_from = max(0.0, keep_from - OVERLAP)
+        segments, info = whisper.transcribe(_load_audio(media, heard_from, keep_to + OVERLAP - heard_from),
+                                            language=locked, word_timestamps=True, vad_filter=True, beam_size=1)
+        piece = [[round(heard_from + w.start, 3), round(heard_from + w.end, 3), w.word.strip()]
+                 for seg in segments for w in (seg.words or []) if w.word.strip()]
+        piece = [w for w in piece if keep_from <= w[0] < keep_to]
+        if piece and words and piece[0][0] <= words[-1][0]:
+            piece = [w for w in piece if w[0] > words[-1][0]]
+        words += piece
+        if locked is None:
+            if info.language_probability > best[1]:
+                best = (info.language, info.language_probability)
+            if len(piece) >= LOCK_WORDS and info.language_probability >= UNSURE_LANGUAGE:
+                locked, locked_p = info.language, info.language_probability
+        if progress:
+            progress(keep_to, spans[-1][1])
+    if language:
+        locked_p = 1.0
+    final_language, p = (locked, locked_p) if locked else best
+    return {"language": final_language, "language_probability": round(float(p or 0.0), 3), "model": model,
+            "words": words}
 
 
 def transcribe(media, language=None, progress=None):
-    """Transcribe `media` on CPU, 20 minutes at a time. The language is detected on the first piece (unless
-    `language` forces it) and kept for the others. `progress(done_s, total_s)` is called after each piece."""
-    from faster_whisper import WhisperModel
-    total = _audio_duration(media)
-    name = model_for(total)
-    whisper = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
-    words, detected, probability, start = [], language, None, 0.0
-    while start < total:
-        segments, info = whisper.transcribe(_load_audio(media, start, CHUNK), language=detected,
-                                            word_timestamps=True, vad_filter=True, beam_size=1)
-        words += [[round(start + w.start, 3), round(start + w.end, 3), w.word.strip()]
-                  for seg in segments for w in (seg.words or []) if w.word.strip()]
-        if probability is None:
-            detected, probability = info.language, info.language_probability
-        start += CHUNK
-        if progress:
-            progress(min(start, total), total)
-    return {"language": detected, "language_probability": round(probability or 0.0, 3), "model": name,
-            "words": words}
+    """Transcribe the whole of `media` on CPU, 20 minutes at a time. `progress(done_s, total_s)` after each piece."""
+    total = _audio_seconds(media)
+    cuts = [k * CHUNK for k in range(int(total // CHUNK) + 1)] + [total]
+    spans = [(a, b if b < total else total + 1.0) for a, b in zip(cuts, cuts[1:]) if b > a]
+    return _transcribe_spans(media, spans, language, model_for(total), progress)
+
+
+def transcribe_segments(media, segments, language=None):
+    """Only the Segmenti of a Clip (in Sorgente time), with the better model: for long Sorgenti, where the
+    whole Trascrizione uses the faster one. Words starting up to 1 s outside a Segmento are kept too."""
+    spans = sorted((max(0.0, a - 1.0), b + 1.0) for a, b in segments)
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return _transcribe_spans(media, merged, language, explicit_model() or SHORT_MODEL)
 
 
 def print_progress(done, total):
@@ -100,11 +131,15 @@ def load_transcript(path):
     return data
 
 
-def cache_path(source):
-    """One cache file per Sorgente, shared by every Clip and by the Shortlist made from it."""
+def _cache_stem(source):
     source = Path(source).resolve()
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", source.stem)[:40] or "sorgente"
-    return CACHE_DIR / f"{slug}-{hashlib.sha1(str(source).encode()).hexdigest()[:8]}.json"
+    return f"{slug(source.stem)[:40]}-{hashlib.sha1(str(source).encode()).hexdigest()[:8]}"
+
+
+def cache_path(source, language=None):
+    """One cache file per Sorgente and forced language ("auto" when detected), shared by the Shortlist and
+    by every Clip made from that Sorgente."""
+    return CACHE_DIR / f"{_cache_stem(source)}-{language or 'auto'}.json"
 
 
 def _cache_key(source, language):
@@ -113,18 +148,39 @@ def _cache_key(source, language):
             "forced_language": language}
 
 
-def transcript_for(source, language=None, progress=print_progress):
-    """The Trascrizione of `source`, from the cache when it was made from the same file with the same forced
-    language (and with the model forced by $CONTENT_ENGINE_WHISPER_MODEL, if any); otherwise made and saved."""
-    cache, key = cache_path(source), _cache_key(source, language)
-    if cache.is_file():
-        try:
-            data = json.loads(cache.read_text(encoding="utf-8"))
-            if data.get("key") == key and explicit_model() in (None, data.get("model")):
+def _read_cache(path, key):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if data.get("key") == key and explicit_model() in (None, data.get("model")):
+        return data
+    return None
+
+
+def cached_transcript(source, language=None):
+    """The cached Trascrizione of `source` for `language`, or None. With no language asked, a Trascrizione
+    made with a forced language is good too (the newest): forcing it was a correction, not a different video."""
+    data = _read_cache(cache_path(source, language), _cache_key(source, language))
+    if data or language:
+        return data
+    forced = sorted(CACHE_DIR.glob(f"{_cache_stem(source)}-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in forced:
+        lang = path.stem.rsplit("-", 1)[-1]
+        if lang != "auto":
+            data = _read_cache(path, _cache_key(source, lang))
+            if data:
                 return data
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            pass
-    data = {**transcribe(source, language=language, progress=progress), "key": key}
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return None
+
+
+def transcript_for(source, language=None, progress=print_progress):
+    """The whole Trascrizione of `source`: from the cache when possible, otherwise made and saved."""
+    data = cached_transcript(source, language)
+    if data:
+        return data
+    data = {**transcribe(source, language=language, progress=progress), "key": _cache_key(source, language)}
+    path = cache_path(source, language)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data

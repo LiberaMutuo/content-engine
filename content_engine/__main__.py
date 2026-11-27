@@ -21,28 +21,26 @@ def render_command(args):
 
 
 def shortlist_command(args):
-    import re
     from pathlib import Path
     from content_engine.errors import EngineError
-    from content_engine.recipe import RIGHTS
+    from content_engine.ids import slug
+    from content_engine.recipe import RIGHTS, rights_problem
     from content_engine.shortlist import make_shortlist
     from content_engine.sources import source_file
-    if args.diritti not in RIGHTS:
-        print(f"errore: manca la base dei diritti: aggiungi --diritti {'|'.join(RIGHTS)}. "
-              "Senza diritti il motore non lavora.", file=sys.stderr)
+    if args.rights not in RIGHTS:
+        print(f"errore: {rights_problem(args.rights)}", file=sys.stderr)
         return 1
     try:
         source = source_file(args.source, Path.cwd())
-        clip_id = args.id or re.sub(r"[^A-Za-z0-9_-]+", "-", source.stem).strip("-") or "sorgente"
-        md, notice, count = make_shortlist(source, clip_id, args.diritti, language=args.lingua,
-                                           max_candidates=args.max)
+        result = make_shortlist(source, args.id or slug(source.stem), args.rights, language=args.language,
+                                max_candidates=args.max)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
-    if notice:
-        print(f"attenzione: {notice}")
-    print(f"{count} candidati")
-    print(md.resolve())
+    if result.notice:
+        print(f"attenzione: {result.notice}")
+    print(f"{result.candidates} candidati")
+    print(result.markdown.resolve())
     return 0
 
 
@@ -57,9 +55,10 @@ def main(argv=None):
     p.set_defaults(run=render_command)
     p = sub.add_parser("shortlist", help="trova i momenti candidati in un video lungo")
     p.add_argument("source", help="il video di partenza (per ora un file)")
-    p.add_argument("--diritti", help="base dei diritti: campagna, cliente o proprio (obbligatoria)")
+    p.add_argument("--diritti", dest="rights", help="base dei diritti: campagna, cliente o proprio (obbligatoria)")
     p.add_argument("--id", help="nome della cartella in work/ (default: il nome del file)")
-    p.add_argument("--lingua", help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
+    p.add_argument("--lingua", dest="language",
+                   help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
     p.set_defaults(run=shortlist_command)
     args = ap.parse_args(argv)
