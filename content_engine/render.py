@@ -166,7 +166,7 @@ def render(recipe):
     if recipe.transcript:
         transcript = load_transcript(recipe.transcript)
     elif s.audio is not None:
-        transcript = transcript_for(source, Path("work") / recipe.id / "transcript.json", recipe.language)
+        transcript = transcript_for(source, recipe.language)
         note = language_notice(transcript, recipe.language)
         if note:
             notices.append(note)

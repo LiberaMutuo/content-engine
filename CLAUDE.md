@@ -21,8 +21,25 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 ## Comandi
 - Preparazione di una sessione nuova: `./setup.sh` (aggiungi `--blender` solo se serve Blender: scarica ~400 MB).
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
-- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con hook e sottotitoli). La Trascrizione si salva in `work/<id>/transcript.json` e si riusa finché sorgente, modello e lingua sono gli stessi. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
+- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con hook e sottotitoli). La Trascrizione si salva una volta per video in `work/transcripts/` ed è condivisa da shortlist e render; si rifà se cambia il video o la lingua forzata. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
 - Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
+
+## Procedura: dal video lungo alle clip
+Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
+
+1. **Shortlist**: `python3 -m content_engine shortlist <video> --diritti campagna|cliente|proprio [--id slug] [--lingua it]`.
+   Scrive in `work/<id>/` `SHORTLIST.md`, un'anteprima `cand_NN.png` per candidato e `shortlist.json`. Leggi le righe `attenzione:`: se la lingua è incerta, rilancia con `--lingua`.
+   Tempi su CPU (2 core, misura del 27/11/2026 su una live vera): 30 minuti in 132 s, picco di memoria 1,5 GB; una live di 3 ore ≈ 13 minuti. Sopra i 30 minuti di video il modello `base` si sceglie da solo.
+2. **Scelta**: leggi `SHORTLIST.md` e **guarda ogni `cand_NN.png`**. Il punteggio ordina, non decide: decidi tu leggendo il testo. Scegli **fino a 3** Momenti; **meglio zero clip che una clip debole**. Ogni Momento deve:
+   - avere un payoff vero: una frase netta, un numero che sorprende, una storia con una svolta, una battuta, un'azione che si vede;
+   - avere senso entro 2 secondi, senza bisogno di contesto;
+   - non poggiare su promo, sponsor, letture di chat o tratti morti.
+   Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
+3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e guarda la clip prima di consegnarla.
+   - `source`: il percorso assoluto del video, come lo riporta `SHORTLIST.md`.
+   - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio. **Taglia i tratti morti** che la Shortlist elenca (pause e muti) spezzando i segmenti. Chiudi sulla frase finale forte.
+   - `hook`: massimo 8 parole, una sola `*parola*` d'accento, **vero rispetto alla clip**; meglio se apre una domanda che la clip chiude.
+   - Note e Domanda finale: il motore le monta dal ticket 07; fino ad allora scrivile nel messaggio di consegna.
 
 ## Ricetta minima
 ```json
@@ -32,13 +49,13 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 ```
 - `id`: solo lettere, numeri, `_` e `-`.
 - `rights` è obbligatorio: `campagna`, `cliente` o `proprio`. Senza, il motore si ferma.
-- `source`: la Fonte. Per ora solo un file, relativo alla cartella della ricetta (YouTube e Twitch arrivano con i ticket 05 e 06).
+- `source`: la Fonte. Per ora solo un file: percorso assoluto, oppure relativo alla cartella della ricetta (YouTube e Twitch arrivano con i ticket 05 e 06).
 - `segments` in secondi del Sorgente; il primo può essere l'anteprima del momento più forte, preso anche da molto più avanti.
 - `hook`: `\n` va a capo, `*parola*` è l'accento colorato.
 - `language` solo se il rilevamento sbaglia o il motore avvisa "lingua incerta".
 - `transcript` (facoltativo): una Trascrizione già pronta (`{"language", "words": [[inizio, fine, parola], ...]}`), invece di trascrivere.
 - Il formato è provvisorio: si fissa in un ADR quando arrivano gli stili dello Studio (ticket 07).
-- Modello Whisper: `small` di default; `CONTENT_ENGINE_WHISPER_MODEL=base` per le live lunghe.
+- Modello Whisper: `small` fino a 30 minuti di video, `base` oltre (2,6 volte più veloce: 10 minuti di live in 34 s contro 89 s). `CONTENT_ENGINE_WHISPER_MODEL` lo forza.
 
 ## GitHub da una sessione cloud
 `gh` funziona solo con le API REST (GraphQL è bloccato): `gh issue create` e `gh pr create` non vanno. Usa i comandi in `docs/agents/issue-tracker.md`.

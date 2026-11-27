@@ -35,6 +35,13 @@ def write_transcript(folder, words, language="it"):
     return "parole.json"
 
 
+def saved_transcript(folder):
+    """The Trascrizione the engine cached for the only Sorgente of a test folder."""
+    files = list((folder / "work" / "transcripts").glob("*.json"))
+    assert len(files) == 1, files
+    return json.loads(files[0].read_text())
+
+
 def dialogue(ass, style):
     return [l for l in ass.splitlines() if l.startswith("Dialogue") and f",{style}," in l]
 
@@ -194,7 +201,7 @@ def test_without_a_transcript_render_transcribes_the_source_in_its_language(tmp_
     make_video(tmp_path / "sorgente.mp4", secs=7.0, audio=FIXTURES / f"speech_{lang}.opus")
     r = render(write_recipe(tmp_path, segments=[[0.0, 7.0]]), cwd=tmp_path, env=FAST_WHISPER)
     assert r.returncode == 0, r.stdout + r.stderr
-    transcript = json.loads((tmp_path / "work" / "prova" / "transcript.json").read_text())
+    transcript = saved_transcript(tmp_path)
     assert transcript["language"] == lang
     assert all(len(w) == 3 and w[0] <= w[1] for w in transcript["words"])
     ass = (tmp_path / "out" / "prova" / "prova.ass").read_text()
@@ -207,7 +214,7 @@ def test_the_recipe_can_force_the_language_when_detection_is_wrong(tmp_path):
     make_video(tmp_path / "sorgente.mp4", secs=7.0, audio=FIXTURES / "speech_it.opus")
     r = render(write_recipe(tmp_path, segments=[[0.0, 7.0]], language="en"), cwd=tmp_path, env=FAST_WHISPER)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert json.loads((tmp_path / "work" / "prova" / "transcript.json").read_text())["language"] == "en"
+    assert saved_transcript(tmp_path)["language"] == "en"
 
 
 def test_a_new_source_with_the_same_id_is_transcribed_again(tmp_path):
@@ -219,4 +226,4 @@ def test_a_new_source_with_the_same_id_is_transcribed_again(tmp_path):
     r = render(recipe, cwd=tmp_path, env=FAST_WHISPER)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "CIAO" not in (tmp_path / "out" / "prova" / "prova.ass").read_text()
-    assert json.loads((tmp_path / "work" / "prova" / "transcript.json").read_text())["language"] == "en"
+    assert saved_transcript(tmp_path)["language"] == "en"

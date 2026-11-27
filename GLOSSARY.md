@@ -8,7 +8,9 @@ Le parole del progetto. Nei ticket, nei test e nel codice si usano questi termin
 - **Segmento** (`segment`): un tratto `[inizio, fine]` del Sorgente, in secondi, che entra nella Clip; la Clip è la sequenza dei Segmenti.
 - **Base dei diritti** (`rights`): perché possiamo usare il Sorgente: `campagna`, `cliente` o `proprio`. Senza, il motore non lavora.
 - **Momento** (`moment`): un tratto del Sorgente che può diventare una clip, con inizio, fine e il motivo per cui funziona.
-- **Shortlist**: l'elenco dei Momenti candidati, con un'anteprima a fotogrammi per ognuno, da cui si scelgono le clip.
+- **Candidato** (`candidate`): una finestra di 15–60 s del Sorgente proposta dalla Shortlist, con testo, segnali, motivo e tratti morti. Diventa un Momento solo se Claude la sceglie.
+- **Shortlist**: l'elenco dei Candidati, dal più forte, con un'anteprima a fotogrammi per ognuno (`work/<id>/SHORTLIST.md`, `cand_NN.png`), da cui si scelgono i Momenti.
+- **Tratto morto** (`dead`): dentro un Candidato, una pausa senza parole o un tratto muto più lungo di 1,5 s; va tagliato nella Ricetta.
 - **Ricetta** (`recipe`): il file JSON che descrive una clip: tagli, layout, hook, note, domanda finale, effetti, profilo.
 - **Clip**: il video verticale 1080×1920 montato da una Ricetta.
 - **Hook**: la scritta in alto che apre la Clip e resta fino alla Domanda finale (o fino alla fine); massimo 8 parole, una parola d'accento tra `*asterischi*`, sempre vera rispetto alla Clip.
