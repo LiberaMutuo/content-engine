@@ -14,6 +14,7 @@ Le parole del progetto. Nei ticket, nei test e nel codice si usano questi termin
 - **Tratto morto** (`dead`): dentro un Candidato, oltre 1,5 s di **silenzio** (`mute`: si taglia) o di suono **senza parole** (`no_speech`: nel parlato si taglia, nel gameplay spesso è azione e si accelera).
 - **Ricetta** (`recipe`): il file JSON che descrive una clip: tagli, layout, hook, note, domanda finale, effetti, profilo.
 - **Clip**: il video verticale 1080×1920 montato da una Ricetta.
+- **Reframe**: come il video orizzontale diventa verticale: `center` (ritaglio fisso al centro), `auto` (il ritaglio segue il volto; con due persone taglia su chi parla, o le inquadra insieme se sono vicine), `stack` (due persone una sopra l'altra). Due persone vuol dire due volti visti insieme, spesso: una persona che attraversa l'inquadratura resta una. Il ritaglio salta (stacco netto) all'inizio di ogni Segmento e quando cambia l'inquadratura; altrimenti scorre piano.
 - **Hook**: la scritta in alto che apre la Clip e resta fino alla Domanda finale (o fino alla fine); massimo 8 parole, una parola d'accento tra `*asterischi*`, sempre vera rispetto alla Clip.
 - **Note** (`notes`): 1–2 righe di racconto nostro sopra la clip: contesto o giudizio, mai una ripetizione dei sottotitoli.
 - **Domanda finale** (`ask`): la domanda a schermo alla fine della clip, specifica sul contenuto.

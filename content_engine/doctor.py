@@ -41,6 +41,19 @@ def _font_ok(pattern):
     return r.returncode == 0 and family in r.stdout.lower()
 
 
+def _face_model_loads():
+    """True when OpenCV can load the YuNet face model shipped in assets/models."""
+    if not _has_module("cv2"):
+        return False
+    try:
+        import cv2
+        from content_engine.reframe import MODEL
+        cv2.FaceDetectorYN.create(str(MODEL), "", (320, 240))
+        return True
+    except Exception:           # noqa: BLE001 - any failure means the model cannot be used
+        return False
+
+
 def _speech_filter_runs():
     """Runs the voice filter (arnndn) with our model on half a second of tone: proof it works at render time."""
     if not (shutil.which("ffmpeg") and SPEECH_MODEL.is_file()):
@@ -66,6 +79,8 @@ def run_checks():
         Check("yt-dlp (download)", _has_module("yt_dlp"), hint=RUN_SETUP),
         Check("deno (serve a yt-dlp per YouTube)", bool(shutil.which("deno")), hint=RUN_SETUP),
         Check("opencv (volti e inquadratura)", _has_module("cv2"), hint=RUN_SETUP),
+        Check("modello YuNet (cerca i volti per il ritaglio)", _face_model_loads(),
+              hint="manca assets/models/face_detection_yunet_2023mar.onnx o opencv è troppo vecchio"),
         Check("numpy e pillow", _has_module("numpy") and _has_module("PIL"), hint=RUN_SETUP),
     ]
     checks += [Check(name, _font_ok(pattern), hint=RUN_SETUP) for name, pattern in FONTS.items()]

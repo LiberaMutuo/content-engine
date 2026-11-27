@@ -38,3 +38,22 @@ def streams(path):
             return container
 
     return Streams(video=length("video"), audio=length("audio"))
+
+
+def frame_size(path):
+    """Width and height of the picture as it is shown (phone videos store a rotation: 90 and 270 swap them)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=width,height:stream_side_data=rotation:stream_tags=rotate", "-of", "json", str(path)],
+                       capture_output=True, text=True)
+    try:
+        s = json.loads(r.stdout)["streams"][0]
+        w, h = int(s["width"]), int(s["height"])
+    except (json.JSONDecodeError, KeyError, IndexError, ValueError):
+        raise RenderError(f"non riesco a leggere le dimensioni di {Path(path).name}")
+    rotation = next((d.get("rotation") for d in s.get("side_data_list", []) if "rotation" in d),
+                    (s.get("tags") or {}).get("rotate", 0))
+    try:
+        rotation = int(float(rotation))
+    except (TypeError, ValueError):
+        rotation = 0
+    return (h, w) if abs(rotation) % 180 == 90 else (w, h)

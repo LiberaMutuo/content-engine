@@ -27,7 +27,7 @@ def test_doctor_passes_in_a_prepared_session():
 
 def test_doctor_lists_every_requirement():
     out = run_doctor().stdout.lower()
-    for name in ["ffmpeg", "libass", "arnndn", "modello voce", "faster-whisper", "yt-dlp", "deno", "opencv", "inter", "emoji", "blender"]:
+    for name in ["ffmpeg", "libass", "arnndn", "modello voce", "faster-whisper", "yt-dlp", "deno", "opencv", "yunet", "inter", "emoji", "blender"]:
         assert name in out, f"{name} missing from doctor output"
 
 

@@ -7,7 +7,8 @@ from content_engine.errors import RecipeError
 from content_engine.ids import is_valid_id
 
 RIGHTS = ("campagna", "cliente", "proprio")
-KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript"}
+KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript", "reframe"}
+REFRAMES = ("center", "auto", "stack")
 
 
 @dataclass
@@ -20,6 +21,7 @@ class Recipe:
     hook: str = ""
     language: str | None = None
     transcript: Path | None = None
+    reframe: str = "center"                         # center | auto | stack (content_engine.reframe)
     ignored: list = field(default_factory=list)     # keys the engine does not use (yet)
 
     @property
@@ -69,6 +71,11 @@ def load_recipe(path):
     if not isinstance(hook, str):
         raise RecipeError("\"hook\" deve essere un testo")
 
+    reframe = data.get("reframe", "center")
+    if reframe not in REFRAMES:
+        raise RecipeError(f"\"reframe\" non valido: {reframe!r}. Valori: {', '.join(REFRAMES)} "
+                          "(center = ritaglio al centro, auto = segue il volto o chi parla, "
+                          "stack = due persone una sopra l'altra)")
     language = data.get("language")
     if language is not None:
         from content_engine.transcript import check_language
@@ -76,5 +83,5 @@ def load_recipe(path):
     transcript = data.get("transcript")
     return Recipe(id=clip_id, source=str(data["source"]), base_dir=path.parent.resolve(), rights=rights,
                   segments=[_check_segment(s) for s in segments], hook=hook, language=language,
-                  transcript=(path.parent / transcript).resolve() if transcript else None,
+                  transcript=(path.parent / transcript).resolve() if transcript else None, reframe=reframe,
                   ignored=sorted(set(data) - KNOWN_KEYS))
