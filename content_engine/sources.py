@@ -68,9 +68,12 @@ def fetch_size(url):
 
 
 def fetch_file(url, path):
-    """Download a file from the web to `path`."""
+    """Download a file from the web to `path`. ValueError when fewer bytes arrive than the server announced."""
     with urllib.request.urlopen(url, timeout=60) as r, open(path, "wb") as f:
         shutil.copyfileobj(r, f)
+        expected, got = r.headers.get("Content-Length"), f.tell()
+    if expected is not None and got != int(expected):
+        raise ValueError(f"download incompleto: {got} byte su {expected}")
 
 
 class Source:
@@ -326,9 +329,11 @@ class TwitchSource(DownloadedSource):
         if not url:
             raise SourceError(f"{NOT_MEASURED}: Twitch non dà l'indirizzo della live in HD (è ancora in onda?)")
         try:
-            chunks = quality.parse_playlist(fetch_text(url), url)
+            text = fetch_text(url)
         except NETWORK_ERRORS as e:
             raise SourceError(f"{NOT_MEASURED}: Twitch non dà l'elenco dei pezzi della live ({e})")
+        try:
+            chunks = quality.parse_playlist(text, url)
         except ValueError as e:
             raise SourceError(f"{NOT_MEASURED}: l'elenco dei pezzi della live non si legge ({e})")
         if not chunks:
@@ -353,10 +358,13 @@ class TwitchSource(DownloadedSource):
                         encoding="utf-8")
         part.replace(self._quality_file)
 
+    def _chunk_file(self, chunk):
+        return self.folder / "chunks" / f"{chunk.start:011.3f}.ts"
+
     def _second_by_second(self, chunk):
-        """The low seconds of one chunk, from the original file (downloaded once into chunks/); None when it
-        cannot be downloaded."""
-        target = self.folder / "chunks" / f"{chunk.start:011.3f}.ts"
+        """The low seconds of one chunk, from the original file (downloaded whole, once, into chunks/); None
+        when it cannot be downloaded or read."""
+        target = self._chunk_file(chunk)
         if not target.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             part = target.with_name(f"{target.stem}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part")
@@ -376,6 +384,7 @@ class TwitchSource(DownloadedSource):
         """Stretches overlapping start..end: blocks (Mbps under quality.LOW_MBPS) or not measured (mbps None).
         The map weighs each chunk once (kept in quality.json). `precise` also reads the chunks second by
         second, as the render does for its Segmenti."""
+        self._check_whole_live()
         end = math.inf if end is None else end
         chunks = self._chunks()
         wanted = [c for c in chunks if c.overlaps(start, end)]
@@ -384,18 +393,19 @@ class TwitchSource(DownloadedSource):
             with concurrent.futures.ThreadPoolExecutor(16) as pool:
                 for chunk, size in zip(missing, pool.map(_size_or_none, [c.url for c in missing])):
                     chunk.size = size
-        if missing or not self._quality_file.is_file():
+        seconds = []
+        if precise:                         # a low second grows WIDEN into the chunks around it: read those too
+            for chunk in (c for c in chunks if c.overlaps(start - quality.WIDEN, end + quality.WIDEN)):
+                low = self._second_by_second(chunk)
+                if low is None and chunk.overlaps(start, end):
+                    seconds.append(quality.Span(chunk.start, chunk.start + chunk.length, None))
+                seconds += [s for s in low or [] if quality.overlaps(s.start, s.end, start, end)]
+            for chunk in missing:           # its weight did not answer, but the chunk itself came: weigh that
+                if chunk.size is None and self._chunk_file(chunk).is_file():
+                    chunk.size = self._chunk_file(chunk).stat().st_size
+        if missing or precise or not self._quality_file.is_file():
             self._save(chunks)
-        spans = quality.map_spans(wanted, start, end)
-        if precise:
-            for chunk in wanted:
-                seconds = self._second_by_second(chunk)
-                if seconds is None:
-                    spans.append(quality.Span(chunk.start, chunk.start + chunk.length, None))
-                else:
-                    spans += [s for s in seconds if quality.overlaps(s.start, s.end, start, end)]
-            spans = quality.merge(spans)
-        return spans
+        return quality.merge(quality.map_spans(wanted, start, end) + seconds)
 
 
 def _size_or_none(url):

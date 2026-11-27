@@ -109,9 +109,10 @@ def _markdown(meta, cands, spans):
              f"- Trascrizione intera: `{meta['transcript']}`",
              "- Parole con i tempi di ogni candidato: `shortlist.json`, campo `words` (per tagliare i segmenti "
              "sulle parole e saltare i tratti morti).",
-             f"- Candidati: {len(cands)}, dal più forte. Come scegliere e scrivere le ricette: `CLAUDE.md`.", ""]
+             f"- Candidati: {len(cands)}, dal più forte. Come scegliere e scrivere le ricette: `CLAUDE.md`."]
     if spans is not None:
-        lines[-1:-1] = [_quality_line(spans)]
+        lines.append(_quality_line(spans))
+    lines.append("")
     for note in meta["notices"]:
         lines += [f"> attenzione: {note}", ""]
     for n, c in enumerate(cands, 1):
@@ -137,11 +138,12 @@ def _quality_line(spans):
         return "- Qualità HD: nessun tratto a quadretti."
     parts = []
     if blocky:
-        parts.append(f"{len(blocky)} tratti a quadretti (sotto {quality.mbps_text(quality.LOW_MBPS)}), "
-                     f"{mmss(sum(s.end - s.start for s in blocky))} in tutto: quei secondi non vanno nei segmenti, "
-                     "il render li rifiuta")
+        parts.append(f"{quality.count(len(blocky), 'tratto', 'tratti')} a quadretti (sotto "
+                     f"{quality.mbps_text(quality.LOW_MBPS)}), {mmss(sum(s.end - s.start for s in blocky))} in tutto: "
+                     "quei secondi non vanno nei segmenti, il render li rifiuta")
     if missing:
-        parts.append(f"{len(missing)} tratti non misurati (Twitch non ha risposto): il render li misura di nuovo")
+        parts.append(f"{quality.count(len(missing), 'tratto non misurato', 'tratti non misurati')} (Twitch non ha "
+                     "risposto): il render li misura di nuovo")
     return "- Qualità HD: " + "; ".join(parts) + "."
 
 

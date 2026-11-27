@@ -15,10 +15,15 @@ VOD = "https://www.twitch.tv/videos/2937619687"
 PLAYLIST = "https://cdn.test/d692_brettliftsxp_1/chunked/index-dvr.m3u8"
 
 
-def chunk_file(path, dip=False):
-    """A 10 s MPEG-TS chunk: noise (about 4 Mbps every second) or, with `dip`, flat grey from 6 to 8 s (nearly 0)."""
+def chunk_file(path, dip_at=None):
+    """A 10 s MPEG-TS chunk: noise (about 4 Mbps every second) or, with `dip_at`, flat grey for 2 s from that
+    second (nearly 0 Mbps)."""
     noise = "nullsrc=s=320x180:r=30:d={},geq=lum='random(1)*255':cb=128:cr=128"
-    parts = [noise.format(6), "color=c=gray:s=320x180:r=30:d=2", noise.format(2)] if dip else [noise.format(10)]
+    grey = "color=c=gray:s=320x180:r=30:d=2"
+    if dip_at is None:
+        parts = [noise.format(10)]
+    else:
+        parts = ([noise.format(dip_at)] if dip_at else []) + [grey] + [noise.format(8 - dip_at)]
     cmd = ["ffmpeg", "-loglevel", "error", "-y"]
     for part in parts:
         cmd += ["-f", "lavfi", "-i", part]
@@ -32,7 +37,8 @@ def chunk_file(path, dip=False):
 @pytest.fixture(scope="session")
 def chunk_files(tmp_path_factory):
     folder = tmp_path_factory.mktemp("chunks")
-    return {"good": chunk_file(folder / "good.ts"), "dip": chunk_file(folder / "dip.ts", dip=True)}
+    return {"good": chunk_file(folder / "good.ts"), "dip": chunk_file(folder / "dip.ts", dip_at=6),
+            "dip0": chunk_file(folder / "dip0.ts", dip_at=0)}
 
 
 class FakeCdn:
@@ -40,8 +46,11 @@ class FakeCdn:
     Chunk 1 is a "-muted" one, as Twitch names chunks it silenced. `broken` chunks fail to answer; downloaded,
     every chunk is the "good" file, except the `dips` ones (a 2 s collapse at 6-8 s inside the chunk)."""
 
-    def __init__(self, mbps, last=10.0, broken=(), files=None, dips=()):
+    def __init__(self, mbps, last=10.0, broken=(), files=None, dips=(), dips_at_start=(), no_head=(), no_get=(),
+                 truncated=()):
         self.mbps, self.broken, self.files, self.dips = list(mbps), set(broken), files, set(dips)
+        self.dips_at_start, self.no_head, self.no_get = set(dips_at_start), set(no_head), set(no_get)
+        self.truncated = set(truncated)
         self.durations = [10.0] * (len(self.mbps) - 1) + [last]
         self.gets, self.heads, self.downloads = [], [], []
 
@@ -52,9 +61,12 @@ class FakeCdn:
     def file(self, url, path):
         self.downloads.append(url)
         k = self.index(url)
-        if k in self.broken:
+        if k in self.broken or k in self.no_get:
             raise OSError("HTTP Error 403: Forbidden")
-        shutil.copy(self.files["dip" if k in self.dips else "good"], path)
+        name = "dip" if k in self.dips else "dip0" if k in self.dips_at_start else "good"
+        if k in self.truncated:                    # the real fetch_file refuses a short body: see its own test
+            raise ValueError("download incompleto")
+        shutil.copy(self.files[name], path)
 
     def name(self, k):
         return f"{k}-muted.ts" if k == 1 else f"{k}.ts"
@@ -69,7 +81,7 @@ class FakeCdn:
     def size(self, url):
         self.heads.append(url)
         k = self.index(url)
-        if k in self.broken:
+        if k in self.broken or k in self.no_head:
             raise OSError("HTTP Error 403: Forbidden")
         return int(self.mbps[k] * 1e6 / 8 * self.durations[k])
 
@@ -246,8 +258,46 @@ def test_the_playlist_is_read_whatever_its_chunk_addresses_look_like():
 
 def test_a_playlist_that_cannot_be_read_is_an_error_in_plain_italian(twitch, monkeypatch):
     monkeypatch.setattr(sources, "fetch_text", lambda url: "#EXTM3U\n#EXTINF:abc,\n0.ts\n")
-    with pytest.raises(SourceError, match="qualità HD non misurata"):
+    with pytest.raises(SourceError, match="qualità HD non misurata: l'elenco dei pezzi della live non si legge "
+                                          "\\(durata non valida") as e:
         sources.open_source(VOD, Path.cwd()).blocky_spans()
+    assert "could not" not in str(e.value)
+
+
+def test_a_short_download_is_refused_by_fetch_file(monkeypatch, tmp_path):
+    import io
+
+    class Short(io.BytesIO):
+        headers = {"Content-Length": "100"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(sources.urllib.request, "urlopen", lambda *a, **k: Short(b"x" * 60))
+    with pytest.raises(ValueError):
+        sources.fetch_file("https://cdn.test/0.ts", tmp_path / "0.ts")
+
+
+def test_seconds_with_no_picture_count_as_blocks(chunk_files):
+    chunk = quality.Chunk(50.0, 10.0, "https://cdn.test/5.ts")
+    packets = [(p, s) for p, s in quality.packets(chunk_files["good"]) if not 6 <= p - 1.4 < 8]   # 2 s missing
+    spans = quality.low_seconds(chunk, packets)
+    assert [(s.start, s.end) for s in spans] == [(55.0, 59.0)]
+    cut = [(p, s) for p, s in quality.packets(chunk_files["good"]) if p - 1.4 < 5]              # file cut at 5 s
+    assert quality.low_seconds(chunk, cut)[-1].end == 61.0
+
+
+def test_a_dip_at_the_start_of_a_chunk_grows_back_into_the_one_before(chunk_files):
+    chunk = quality.Chunk(50.0, 10.0, "https://cdn.test/5.ts")
+    assert [(s.start, s.end) for s in quality.low_seconds(chunk, quality.packets(chunk_files["dip0"]))] == [(49.0, 53.0)]
+
+
+def test_spans_of_both_kinds_on_the_same_seconds_do_not_crash():
+    spans = quality.merge([quality.Span(60.0, 70.0, None), quality.Span(60.0, 70.0, 1.5)])
+    assert spans == [quality.Span(60.0, 70.0, 1.5), quality.Span(60.0, 70.0, None)] or \
+           spans == [quality.Span(60.0, 70.0, None), quality.Span(60.0, 70.0, 1.5)]
 
 
 def test_second_by_second_a_short_dip_is_found_and_widened(chunk_files):
@@ -386,6 +436,48 @@ def test_when_the_map_cannot_be_made_the_shortlist_says_so(twitch, tmp_path, mon
     sl.make_shortlist(sources.open_source(VOD, Path.cwd()), "brett", "campagna")
     md = (tmp_path / "work" / "brett" / "SHORTLIST.md").read_text()
     assert "attenzione: qualità HD non misurata" in md and ".." not in md
+
+
+def test_a_highlight_recipe_is_refused_for_what_it_is_before_measuring(twitch, tmp_path):
+    from content_engine.render import render
+    yt, cdn = twitch
+    yt.archives = ("2941427899",)
+    with pytest.raises(SourceError, match="live intera"):
+        render(recipe(tmp_path, [[22.0, 28.0]]))
+    assert cdn.heads == [] and cdn.downloads == []
+
+
+def test_a_chunk_whose_size_does_not_answer_is_measured_from_the_download(twitch, tmp_path, monkeypatch, chunk_files):
+    from content_engine.render import render
+    use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files, no_head={4}))
+    assert render(recipe(tmp_path, [[42.0, 48.0]])).clip.is_file()
+
+
+def test_a_chunk_that_cannot_be_downloaded_is_unmeasured_even_if_the_map_says_blocks(twitch, tmp_path, monkeypatch,
+                                                                                     chunk_files):
+    from content_engine.render import render
+    use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files, no_get={6}))
+    with pytest.raises(RecipeError, match="quadretti"):
+        render(recipe(tmp_path, [[62.0, 65.0]]))
+    use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files, truncated={4}))
+    with pytest.raises(SourceError, match="non misurat"):
+        render(recipe(tmp_path, [[42.0, 48.0]]))
+
+
+def test_a_segment_ending_just_before_a_dip_in_the_next_chunk_is_refused(twitch, tmp_path, monkeypatch, chunk_files):
+    from content_engine.render import render
+    use_cdn(monkeypatch, FakeCdn(MAP, files=chunk_files, dips_at_start={5}))
+    with pytest.raises(RecipeError, match="quadretti"):
+        render(recipe(tmp_path, [[44.0, 48.8]]))
+
+
+def test_counts_of_one_are_singular(twitch, tmp_path, monkeypatch, chunk_files):
+    from content_engine import shortlist as sl
+    fake_words(monkeypatch, sl)
+    use_cdn(monkeypatch, FakeCdn([GOOD, GOOD, BAD, GOOD, GOOD, GOOD, GOOD, GOOD], broken={4}, files=chunk_files))
+    sl.make_shortlist(sources.open_source(VOD, Path.cwd()), "brett", "campagna")
+    md = (tmp_path / "work" / "brett" / "SHORTLIST.md").read_text()
+    assert "1 tratto a quadretti" in md and "1 tratto non misurato" in md and "1 tratti" not in md
 
 
 def test_a_short_collapse_inside_a_good_chunk_is_refused_to_the_second(twitch, tmp_path, monkeypatch, chunk_files):

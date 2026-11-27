@@ -50,7 +50,10 @@ def parse_playlist(text, url):
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("#EXTINF:"):
-            length = float(line[8:].split(",")[0])
+            try:
+                length = float(line[8:].split(",")[0])
+            except ValueError:
+                length = math.nan
             if not math.isfinite(length) or length < 0:
                 raise ValueError(f"durata non valida: {line}")
         elif line and not line.startswith("#") and length is not None:
@@ -63,7 +66,7 @@ def parse_playlist(text, url):
 def merge(spans):
     """Touching stretches of the same kind (blocks, or not measured) become one, keeping the lowest Mbps."""
     out = []
-    for s in sorted(spans):
+    for s in sorted(spans, key=lambda s: (s.start, s.end, s.mbps is None, s.mbps or 0.0)):
         last = out[-1] if out else None
         if last and (last.mbps is None) == (s.mbps is None) and s.start <= last.end + 0.01:
             low = None if s.mbps is None else min(last.mbps, s.mbps)
@@ -103,25 +106,29 @@ def packets(path):
 
 
 def low_seconds(chunk, chunk_packets):
-    """The seconds of one chunk under LOW_MBPS, read from its packets, each widened by WIDEN (never before the
-    chunk). The last second of a chunk that is not a whole number of seconds long counts for its real length."""
-    if not chunk_packets:
-        return []
-    t0 = min(pts for pts, _ in chunk_packets)
+    """The seconds of one chunk under LOW_MBPS, read from its packets, each widened by WIDEN on both sides
+    (also into the chunks around it). Every second of the chunk counts: one with no picture is 0 Mbps. A last
+    piece of a second shorter than half a second is left to the map."""
+    t0 = min((pts for pts, _ in chunk_packets), default=0.0)
     per = {}
     for pts, size in chunk_packets:
         k = int(pts - t0)
         per[k] = per.get(k, 0) + size
     out = []
-    for k in sorted(per):
+    for k in range(math.ceil(chunk.length)):
         length = min(1.0, chunk.length - k)
-        if length <= 0:
+        if length < 0.5:
             continue
-        mbps = per[k] * 8 / 1e6 / length
+        mbps = per.get(k, 0) * 8 / 1e6 / length
         if mbps < LOW_MBPS:
             a = chunk.start + k
-            out.append(Span(max(chunk.start, a - WIDEN), a + length + WIDEN, mbps))
+            out.append(Span(max(0.0, a - WIDEN), a + length + WIDEN, mbps))
     return merge(out)
+
+
+def count(n, one, many):
+    """"1 tratto", "3 tratti"."""
+    return f"{n} {one if n == 1 else many}"
 
 
 def mbps_text(mbps):
