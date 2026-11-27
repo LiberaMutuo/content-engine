@@ -3,7 +3,8 @@
 Le parole del progetto. Nei ticket, nei test e nel codice si usano questi termini (nel codice, il nome inglese tra parentesi).
 
 - **Fonte** (`source`): da dove arriva il materiale: file caricato, link YouTube, VOD Twitch. Ogni fonte ha un adattatore che consegna un **Sorgente**.
-- **Sorgente** (`source_file`): il file mp4 locale su cui lavora il motore, qualunque sia la fonte.
+- **Copia leggera** (`light copy`): per una Fonte link, il video intero a bassa risoluzione con l'audio pieno: serve a trascrivere, trovare i momenti e fare le anteprime. L'HD si scarica solo per i Segmenti delle Clip.
+- **Sorgente** (`Source` in `content_engine.sources`): quello che il motore usa di una Fonte: la timeline intera in un file locale (il file stesso, o la Copia leggera) e, per ogni tratto, il file nella qualità migliore (il file stesso, o una sezione HD).
 - **Trascrizione** (`transcript`): le parole del Sorgente con i tempi di inizio e fine di ognuna, nella lingua del video (rilevata, oppure indicata nella Ricetta quando il rilevamento sbaglia).
 - **Segmento** (`segment`): un tratto `[inizio, fine]` del Sorgente, in secondi, che entra nella Clip; la Clip è la sequenza dei Segmenti.
 - **Base dei diritti** (`rights`): perché possiamo usare il Sorgente: `campagna`, `cliente` o `proprio`. Senza, il motore non lavora.

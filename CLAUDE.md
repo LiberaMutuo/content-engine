@@ -27,7 +27,8 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 ## Procedura: dal video lungo alle clip
 Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
 
-1. **Shortlist**: `python3 -m content_engine shortlist <video> --diritti campagna|cliente|proprio [--id slug] [--lingua it]`.
+1. **Shortlist**: `python3 -m content_engine shortlist <video o link YouTube> --diritti campagna|cliente|proprio [--id slug] [--lingua it]`.
+   Con un link YouTube scarica una copia leggera (immagine bassa, audio pieno) in `work/sources/`; l'HD arriva al render, solo per i secondi scelti. **Dalle sessioni cloud YouTube blocca i download** (controllo anti-bot sui datacenter): il motore lo dice; in quel caso il video va scaricato dal PC o chiesto al cliente e passato come file. Non aggirare il blocco e non usare cookie di account.
    Scrive in `work/<id>/` `SHORTLIST.md`, un'anteprima `cand_NN.png` per candidato e `shortlist.json` (con le parole e i loro tempi, campo `words`). Leggi le righe `attenzione:`: se la lingua è incerta, rilancia con `--lingua` e poi metti la stessa lingua in `language` nelle ricette.
    Tempi su CPU (2 core, misurati il 27/11/2026 su live vere): 30 minuti in 132 s; **3 ore e 10 minuti in 762 s (12,7 minuti)**, picco di memoria 1,4 GB. Una seconda shortlist sullo stesso video riusa la trascrizione. Sopra i 30 minuti di video il modello `base` si sceglie da solo.
 2. **Scelta**: leggi `SHORTLIST.md` e **guarda ogni `cand_NN.png`**. Il punteggio ordina, non decide: decidi tu leggendo il testo. Scegli **fino a 3** Momenti; **meglio zero clip che una clip debole**. Ogni Momento deve:
@@ -36,7 +37,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
    - non poggiare su promo, sponsor, letture di chat o tratti morti.
    Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
 3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e guarda la clip prima di consegnarla.
-   - `source`: il percorso assoluto del video, come lo riporta `SHORTLIST.md`.
+   - `source`: il valore di "Sorgente" in `SHORTLIST.md`: il percorso assoluto del file, oppure il link YouTube.
    - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato, mentre nel gameplay guarda l'anteprima: se c'è azione, tienilo (l'accelerazione arriva con il ticket 07). Chiudi sulla frase finale forte.
    - `hook`: massimo 8 parole, una sola `*parola*` d'accento, **vero rispetto alla clip**; meglio se apre una domanda che la clip chiude.
    - Note e Domanda finale: il motore le monta dal ticket 07; fino ad allora scrivile nel messaggio di consegna (se le metti nella ricetta, il render avvisa che le ignora).
@@ -49,7 +50,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
 ```
 - `id`: solo lettere, numeri, `_` e `-`.
 - `rights` è obbligatorio: `campagna`, `cliente` o `proprio`. Senza, il motore si ferma.
-- `source`: la Fonte. Per ora solo un file: percorso assoluto, oppure relativo alla cartella della ricetta (YouTube e Twitch arrivano con i ticket 05 e 06).
+- `source`: la Fonte. Un file (percorso assoluto, o relativo alla cartella della ricetta) o un link YouTube; Twitch arriva con il ticket 06. Con un link il render scarica in HD solo i segmenti, con 2 s di margine (`render --margine 3` per cambiarlo).
 - `segments` in secondi del Sorgente; il primo può essere l'anteprima del momento più forte, preso anche da molto più avanti.
 - `hook`: `\n` va a capo, `*parola*` è l'accento colorato.
 - `language` solo se il rilevamento sbaglia o il motore avvisa "lingua incerta".

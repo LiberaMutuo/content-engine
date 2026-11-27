@@ -113,10 +113,12 @@ def _markdown(meta, cands):
     return "\n".join(lines)
 
 
-def make_shortlist(source, shortlist_id, rights, language=None, max_candidates=12, work_root=Path("work")):
-    """Write work/<id>/SHORTLIST.md, shortlist.json and cand_NN.png for the Sorgente `source`."""
+def make_shortlist(sorgente, shortlist_id, rights, language=None, max_candidates=12, work_root=Path("work")):
+    """Write work/<id>/SHORTLIST.md, shortlist.json and cand_NN.png for a Sorgente (content_engine.sources).
+    The Shortlist works on the whole timeline (the light copy, for a link); the Ricette point to `sorgente.ref`."""
     if not is_valid_id(shortlist_id):
         raise RecipeError(f"--id non valido: {shortlist_id!r} (solo lettere, numeri, _ e -, senza spazi né /)")
+    source = sorgente.path
     s = streams(source)
     if s.audio is None:
         raise RenderError("il sorgente è senza audio: senza parlato non ci sono momenti da cercare")
@@ -136,7 +138,7 @@ def make_shortlist(source, shortlist_id, rights, language=None, max_candidates=1
     say(f"anteprime di {len(cands)} candidati...")
     for n, c in enumerate(cands, 1):
         preview_sheet(source, n, c, out / f"cand_{n:02d}.png")
-    meta = {"id": shortlist_id, "source": str(source), "duration": duration, "rights": rights,
+    meta = {"id": shortlist_id, "source": sorgente.ref, "duration": duration, "rights": rights,
             "language": transcript["language"], "model": transcript.get("model"),
             "transcript": str(cache_path(source, transcript["key"]["forced_language"]).resolve()),
             "notice": language_notice(transcript, language)}

@@ -10,7 +10,7 @@ def render_command(args):
     from content_engine.recipe import load_recipe
     from content_engine.render import render
     try:
-        result = render(load_recipe(args.recipe))
+        result = render(load_recipe(args.recipe), margin=args.margin)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
@@ -26,7 +26,7 @@ def shortlist_command(args):
     from content_engine.ids import slug
     from content_engine.recipe import RIGHTS, rights_problem
     from content_engine.shortlist import make_shortlist
-    from content_engine.sources import source_file
+    from content_engine.sources import YouTubeSource, open_source
     if args.rights not in RIGHTS:
         print(f"errore: {rights_problem(args.rights)}", file=sys.stderr)
         return 1
@@ -34,8 +34,10 @@ def shortlist_command(args):
         if args.language:
             from content_engine.transcript import check_language
             check_language(args.language)
-        source = source_file(args.source, Path.cwd())
-        result = make_shortlist(source, args.id or slug(source.stem), args.rights, language=args.language,
+        sorgente = open_source(args.source, Path.cwd())
+        default_id = (f"youtube-{sorgente.video_id}" if isinstance(sorgente, YouTubeSource)
+                      else slug(sorgente.path.stem))
+        result = make_shortlist(sorgente, args.id or default_id, args.rights, language=args.language,
                                 max_candidates=args.max)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
@@ -55,6 +57,8 @@ def main(argv=None):
         run=lambda args: doctor.main())
     p = sub.add_parser("render", help="monta una clip verticale da una ricetta")
     p.add_argument("recipe", help="percorso della ricetta JSON")
+    p.add_argument("--margine", dest="margin", type=float, default=2.0,
+                   help="secondi scaricati in HD prima e dopo ogni segmento quando la fonte è un link (default 2)")
     p.set_defaults(run=render_command)
     p = sub.add_parser("shortlist", help="trova i momenti candidati in un video lungo")
     p.add_argument("source", help="il video di partenza (per ora un file)")

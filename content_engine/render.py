@@ -9,7 +9,7 @@ from pathlib import Path
 from content_engine.captions import H, W, clip_words, write_ass
 from content_engine.errors import RecipeError, RenderError
 from content_engine.media import streams
-from content_engine.sources import source_file
+from content_engine.sources import DEFAULT_MARGIN, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
                                       language_notice, load_transcript, transcribe_segments, transcript_for)
 
@@ -99,12 +99,14 @@ def level(master, clip, max_tries=6):
     return best[1], best[2]
 
 
-def _master_command(source, segments, has_audio, ass_name, master):
+def _master_command(sorgente, segments, has_audio, ass_name, master):
     """One input per Segmento, seeked by ffmpeg: decoding only what each cut needs keeps memory flat even
-    when the preview comes from far ahead in the Sorgente."""
+    when the preview comes from far ahead in the Sorgente. Each input is the Sorgente's best-quality file for
+    those seconds (the file itself, or an HD section of a link) with its own time offset."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error"]
     for a, b in segments:
-        cmd += ["-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", str(source)]
+        part, offset = sorgente.clip_input(a, b)
+        cmd += ["-ss", f"{a - offset:.3f}", "-to", f"{b - offset:.3f}", "-i", str(part)]
     n = len(segments)
     if not has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
@@ -156,10 +158,11 @@ def _transcript(source, s, recipe):
     return data
 
 
-def render(recipe):
+def render(recipe, margin=DEFAULT_MARGIN):
     """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (hook and captions).
     Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
-    source = source_file(recipe.source, recipe.base_dir)
+    sorgente = open_source(recipe.source, recipe.base_dir, margin=margin)
+    source = sorgente.path
     s = streams(source)
     if s.video is None:
         raise RenderError(f"il sorgente {source.name} non ha video")
@@ -190,7 +193,7 @@ def render(recipe):
               cuts)
 
     master = (work_dir / "master.mov").resolve()
-    _run(_master_command(source, recipe.segments, s.audio is not None, ass_name, master), "montare la clip",
+    _run(_master_command(sorgente, recipe.segments, s.audio is not None, ass_name, master), "montare la clip",
          cwd=out_dir)
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
