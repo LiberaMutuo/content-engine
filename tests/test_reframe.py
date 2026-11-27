@@ -113,8 +113,8 @@ def test_a_short_reply_does_not_make_the_crop_flicker():
 
 
 def test_speaker_mode_with_one_person_just_follows_them_and_there_is_no_separate_speaker_value():
-    from content_engine.recipe import REFRAMES
-    assert "speaker" not in REFRAMES
+    from content_engine.recipe import LAYOUTS
+    assert "speaker" not in LAYOUTS
     plan = plan_speaker(samples(5, lambda t: [face_at(900, 380, activity=0.5)]), W, H, duration=5)
     assert plan.cuts == [] and plan.found
 

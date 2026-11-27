@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.media import loudness, make_video, probe
+from tests.media import frame, loudness, make_video, probe
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -89,21 +89,31 @@ def test_captions_follow_only_the_words_inside_the_segments_in_clip_time(rendere
     assert "UNO" in ass and "DUE" in ass and "TRE" in ass
     assert "FUORI" not in ass
     # "tre" is at 3.5 s in the Sorgente: 1.5 s of the first Segmento + 0.5 s into the second = 2.0 s in the Clip
-    tre = next(l for l in dialogue(ass, "Caption") if "TRE" in l)
+    tre = next(l for l in dialogue(ass, "Pop") if "TRE" in l)
     assert tre.split(",")[1] == "0:00:02.00"
 
 
+def hook_band(clip, t, top=150, bottom=350):
+    """Pixels of the hook area (talk layouts: centred at y=250): white box, red accent."""
+    img = frame(clip, t)[top:bottom].astype(int)
+    r, g, b = img[..., 0], img[..., 1], img[..., 2]
+    return int(((r > 232) & (g > 232) & (b > 232)).sum()), int(((r > 185) & (g < 95) & (b < 105)).sum())
+
+
 def test_the_hook_opens_the_clip_with_its_accent_word(rendered):
-    hook = dialogue((rendered[0] / "out" / "prova" / "prova.ass").read_text(), "Hook")[0]
-    assert hook.split(",")[1] == "0:00:00.00"
-    assert "PIÙ" in hook and "*" not in hook
+    clip = rendered[0] / "out" / "prova" / "prova.mp4"
+    whites, reds = hook_band(clip, 0.3)
+    assert whites > 5000 and reds > 50                  # the white box, *PIÙ* in red
+    assert hook_band(clip, 2.8)[0] > 5000               # still there at the end (no final question)
 
 
 def test_a_hook_on_two_lines_keeps_both_lines(job):
     r = render(write_recipe(job, transcript="parole.json", hook="RIGA UNO\nRIGA *DUE*"), cwd=job)
     assert r.returncode == 0, r.stdout + r.stderr
-    hook = dialogue((job / "out" / "prova" / "prova.ass").read_text(), "Hook")
-    assert len(hook) == 1 and "RIGA UNO\\NRIGA" in hook[0]
+    clip = job / "out" / "prova" / "prova.mp4"
+    one_line = hook_band(clip, 0.5, 250 - 45, 250 + 45)[0]
+    two_lines = hook_band(clip, 0.5, 120, 380)[0]
+    assert two_lines > 1.6 * one_line                   # a taller box: two lines of type
 
 
 @pytest.mark.parametrize("rights", [None, "boh", "Cliente"])
