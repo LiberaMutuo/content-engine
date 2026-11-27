@@ -3,6 +3,7 @@ import argparse
 import sys
 
 from content_engine import doctor
+from content_engine.sources import DEFAULT_MARGIN, MAX_MARGIN
 
 
 def render_command(args):
@@ -10,7 +11,7 @@ def render_command(args):
     from content_engine.recipe import load_recipe
     from content_engine.render import render
     try:
-        result = render(load_recipe(args.recipe))
+        result = render(load_recipe(args.recipe), margin=args.margin)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
@@ -23,10 +24,9 @@ def render_command(args):
 def shortlist_command(args):
     from pathlib import Path
     from content_engine.errors import EngineError
-    from content_engine.ids import slug
     from content_engine.recipe import RIGHTS, rights_problem
     from content_engine.shortlist import make_shortlist
-    from content_engine.sources import source_file
+    from content_engine.sources import open_source
     if args.rights not in RIGHTS:
         print(f"errore: {rights_problem(args.rights)}", file=sys.stderr)
         return 1
@@ -34,8 +34,8 @@ def shortlist_command(args):
         if args.language:
             from content_engine.transcript import check_language
             check_language(args.language)
-        source = source_file(args.source, Path.cwd())
-        result = make_shortlist(source, args.id or slug(source.stem), args.rights, language=args.language,
+        source = open_source(args.source, Path.cwd())
+        result = make_shortlist(source, args.id or source.default_id, args.rights, language=args.language,
                                 max_candidates=args.max)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
@@ -55,11 +55,14 @@ def main(argv=None):
         run=lambda args: doctor.main())
     p = sub.add_parser("render", help="monta una clip verticale da una ricetta")
     p.add_argument("recipe", help="percorso della ricetta JSON")
+    p.add_argument("--margine", dest="margin", type=float, default=DEFAULT_MARGIN,
+                   help=f"secondi scaricati in HD prima e dopo ogni segmento quando la fonte è un link "
+                        f"(da 0 a {MAX_MARGIN:.0f}, default {DEFAULT_MARGIN:.0f})")
     p.set_defaults(run=render_command)
     p = sub.add_parser("shortlist", help="trova i momenti candidati in un video lungo")
-    p.add_argument("source", help="il video di partenza (per ora un file)")
+    p.add_argument("source", help="il video di partenza: un file o un link YouTube")
     p.add_argument("--diritti", dest="rights", help="base dei diritti: campagna, cliente o proprio (obbligatoria)")
-    p.add_argument("--id", help="nome della cartella in work/ (default: il nome del file)")
+    p.add_argument("--id", help="nome della cartella in work/ (default: il nome del file, o youtube-<id> per un link)")
     p.add_argument("--lingua", dest="language",
                    help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
