@@ -151,3 +151,30 @@ def test_a_transcription_loop_of_one_word_does_not_win_on_its_own():
     words = speech(0, 28) + loop + speech(40, 98) + shout + speech(104, 180)
     best = build_shortlist(words, volume(180, peaks=[(100.0, 102.0, -9.0)]), duration=180)[0]
     assert best.start <= 100.0 <= best.end
+
+
+def test_a_short_silence_blip_does_not_hide_a_long_pause():
+    words = speech(0, 10) + speech(13.5, 40)          # the last utterance ends at 11.05: 11.05 -> 13.5 without words
+    loud = volume(40, mute=[(12.0, 12.3)])            # with a 0.3 s dip in the middle
+    dead = [d for c in build_shortlist(words, loud, duration=40) for d in c.dead]
+    assert any(kind == "no_speech" and a <= 11.1 and b >= 13.4 for a, b, kind in dead)
+
+
+@pytest.mark.parametrize("text", [
+    "la cosa più bella è che su instagram funziona", "ci sono pareri discordanti", "è suonata la campanella",
+    "mi devo iscrivere in palestra", "seguimi andiamo di qua", "follow me the cops are coming",
+    "la donazione di sangue", "we use code reviews every day",
+])
+def test_ordinary_sentences_are_not_promo(text):
+    from content_engine.moments import is_promo
+    assert not is_promo(text)
+
+
+@pytest.mark.parametrize("text", [
+    "iscriviti al canale", "attivate la campanella", "link in bio", "hit that follow button", "go to twitch",
+    "join my discord", "seguimi su instagram", "use the discount code", "this video is sponsored by",
+    "lasciate un like", "subscribe for more", "abonați-vă la canal", "suscríbete ahora",
+])
+def test_calls_to_action_are_promo(text):
+    from content_engine.moments import is_promo
+    assert is_promo(text)

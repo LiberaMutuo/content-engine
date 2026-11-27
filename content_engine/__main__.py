@@ -31,6 +31,9 @@ def shortlist_command(args):
         print(f"errore: {rights_problem(args.rights)}", file=sys.stderr)
         return 1
     try:
+        if args.language:
+            from content_engine.transcript import check_language
+            check_language(args.language)
         source = source_file(args.source, Path.cwd())
         result = make_shortlist(source, args.id or slug(source.stem), args.rights, language=args.language,
                                 max_candidates=args.max)

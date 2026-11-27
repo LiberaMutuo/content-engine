@@ -10,8 +10,8 @@ from content_engine.captions import H, W, clip_words, write_ass
 from content_engine.errors import RecipeError, RenderError
 from content_engine.media import streams
 from content_engine.sources import source_file
-from content_engine.transcript import (LONG_SOURCE, cached_transcript, language_notice, load_transcript,
-                                      transcribe_segments, transcript_for)
+from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
+                                      language_notice, load_transcript, transcribe_segments, transcript_for)
 
 TARGET_LUFS = -14.0
 LUFS_TOLERANCE = 0.7
@@ -126,19 +126,30 @@ def _master_command(source, segments, has_audio, ass_name, master):
     return cmd
 
 
+def _confident_language(transcript):
+    """The language of a cached whole Trascrizione when it can be trusted: forced, or detected surely."""
+    if not transcript:
+        return None
+    forced = (transcript.get("key") or {}).get("forced_language")
+    sure = (transcript.get("language_probability") or 0) >= UNSURE_LANGUAGE
+    return forced or (transcript.get("language") if sure else None)
+
+
 def _transcript(source, s, recipe):
     """Short Sorgenti: the whole shared Trascrizione. Long ones (lives): only the Segmenti, with the better
-    model, in the language of the Shortlist's Trascrizione when there is one."""
-    if s.usable <= LONG_SOURCE:
+    model, in the language of the Shortlist's Trascrizione when that one is forced or sure."""
+    if s.audio <= LONG_SOURCE:
         return transcript_for(source, recipe.language)
     work = Path("work") / recipe.id / "segments_transcript.json"
-    known = recipe.language or (cached_transcript(source) or {}).get("language")
+    known = recipe.language or _confident_language(cached_transcript(source))
     key = {"source": str(source), "size": source.stat().st_size, "mtime": source.stat().st_mtime_ns,
-           "segments": recipe.segments, "language": known}
-    if work.is_file():
+           "segments": recipe.segments, "language": known, "model": explicit_model() or SHORT_MODEL}
+    try:
         data = json.loads(work.read_text(encoding="utf-8"))
         if data.get("key") == key:
             return data
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        pass
     data = {**transcribe_segments(source, recipe.segments, language=known), "key": key}
     work.parent.mkdir(parents=True, exist_ok=True)
     work.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

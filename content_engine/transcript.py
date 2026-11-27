@@ -16,6 +16,7 @@ LONG_SOURCE = 30 * 60
 CHUNK = 20 * 60                 # long audio goes 20 minutes at a time: memory stays flat
 OVERLAP = 10.0                  # each piece hears this much past its borders, so border words keep their context
 LOCK_WORDS = 15                 # the language is fixed by the first piece with this many words, detected surely
+BORDER = 1.0                    # each piece keeps words starting up to this far past its borders; doubles are dropped
 UNSURE_LANGUAGE = 0.6
 CACHE_DIR = Path("work") / "transcripts"
 
@@ -42,6 +43,14 @@ def _load_audio(path, start=0.0, length=None):
     return np.frombuffer(r.stdout, dtype=np.float32).copy()
 
 
+def check_language(code):
+    """`code` if Whisper knows it (two lowercase letters: it, en, ro, es...), else a plain error."""
+    from faster_whisper.tokenizer import _LANGUAGE_CODES
+    if code not in _LANGUAGE_CODES:
+        raise RecipeError(f"lingua sconosciuta: {code!r}. Usa il codice minuscolo di Whisper: it, en, ro, es, pt...")
+    return code
+
+
 def _audio_seconds(path):
     s = streams(path)
     if s.audio is None:
@@ -55,27 +64,29 @@ def _transcribe_spans(media, spans, language, model, progress=None):
     with confidence (a silent intro or music does not decide it); `language` forces it from the start."""
     from faster_whisper import WhisperModel
     whisper = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
-    words, locked, locked_p, best = [], language, None, (None, 0.0)
+    words, locked, locked_p, fallback = [], language, None, (-1, None, 0.0)
     for keep_from, keep_to in spans:
         heard_from = max(0.0, keep_from - OVERLAP)
         segments, info = whisper.transcribe(_load_audio(media, heard_from, keep_to + OVERLAP - heard_from),
                                             language=locked, word_timestamps=True, vad_filter=True, beam_size=1)
         piece = [[round(heard_from + w.start, 3), round(heard_from + w.end, 3), w.word.strip()]
                  for seg in segments for w in (seg.words or []) if w.word.strip()]
-        piece = [w for w in piece if keep_from <= w[0] < keep_to]
-        if piece and words and piece[0][0] <= words[-1][0]:
-            piece = [w for w in piece if w[0] > words[-1][0]]
-        words += piece
+        # two pieces may time the same border word a little differently: keep a margin on both sides,
+        # then drop any word that starts before the previous kept word has ended
+        piece = [w for w in piece if keep_from - BORDER <= w[0] < keep_to + BORDER]
+        for w in piece:
+            if not words or w[0] > words[-1][1] - 0.15:
+                words.append(w)
         if locked is None:
-            if info.language_probability > best[1]:
-                best = (info.language, info.language_probability)
+            if len(piece) > fallback[0]:
+                fallback = (len(piece), info.language, info.language_probability)
             if len(piece) >= LOCK_WORDS and info.language_probability >= UNSURE_LANGUAGE:
                 locked, locked_p = info.language, info.language_probability
         if progress:
             progress(keep_to, spans[-1][1])
     if language:
         locked_p = 1.0
-    final_language, p = (locked, locked_p) if locked else best
+    final_language, p = (locked, locked_p) if locked else fallback[1:]     # never sure: the piece with most words
     return {"language": final_language, "language_probability": round(float(p or 0.0), 3), "model": model,
             "words": words}
 
@@ -159,19 +170,18 @@ def _read_cache(path, key):
 
 
 def cached_transcript(source, language=None):
-    """The cached Trascrizione of `source` for `language`, or None. With no language asked, a Trascrizione
-    made with a forced language is good too (the newest): forcing it was a correction, not a different video."""
-    data = _read_cache(cache_path(source, language), _cache_key(source, language))
-    if data or language:
-        return data
-    forced = sorted(CACHE_DIR.glob(f"{_cache_stem(source)}-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    """The cached Trascrizione of `source` for `language`, or None. With no language asked, one made with a
+    forced language wins over the automatic one (forcing was a correction), the newest first."""
+    if language:
+        return _read_cache(cache_path(source, language), _cache_key(source, language))
+    stem = _cache_stem(source)
+    forced = sorted((p for p in CACHE_DIR.glob(f"{stem}-*.json") if p.stem != f"{stem}-auto"),
+                    key=lambda p: p.stat().st_mtime, reverse=True)
     for path in forced:
-        lang = path.stem.rsplit("-", 1)[-1]
-        if lang != "auto":
-            data = _read_cache(path, _cache_key(source, lang))
-            if data:
-                return data
-    return None
+        data = _read_cache(path, _cache_key(source, path.stem[len(stem) + 1:]))
+        if data:
+            return data
+    return _read_cache(cache_path(source, None), _cache_key(source, None))
 
 
 def transcript_for(source, language=None, progress=print_progress):

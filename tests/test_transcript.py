@@ -87,3 +87,71 @@ def test_a_forced_language_transcript_is_reused_when_no_language_is_asked(tmp_pa
     before = [p.stat().st_mtime_ns for p in cache]
     assert tr.transcript_for(src) == forced
     assert [p.stat().st_mtime_ns for p in (tmp_path / "work" / "transcripts").glob("*.json")] == before
+
+
+class _FakeWord:
+    def __init__(self, start, end, word):
+        self.start, self.end, self.word = start, end, word
+
+
+class _FakeInfo:
+    def __init__(self, language="it", p=0.95):
+        self.language, self.language_probability = language, p
+
+
+def fake_whisper(monkeypatch, words_at):
+    """A Whisper that 'hears' the absolute words returned by words_at(heard_from, heard_to)."""
+    import faster_whisper
+    import numpy as np
+
+    class Clip(np.ndarray):
+        pass
+
+    def load(path, start=0.0, length=None):
+        a = np.zeros(16000, dtype=np.float32).view(Clip)
+        a.heard = (max(0.0, start), max(0.0, start) + (length or 0))
+        return a
+
+    class Model:
+        def __init__(self, *a, **k):
+            pass
+
+        def transcribe(self, audio, **k):
+            frm, to = audio.heard
+            ws = [_FakeWord(s - frm, e - frm, t) for s, e, t in words_at(frm, to)]
+            seg = type("Seg", (), {"words": ws})
+            return [seg], _FakeInfo()
+
+    monkeypatch.setattr(tr, "_load_audio", load)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", Model)
+
+
+@pytest.mark.parametrize("first, second", [(1199.95, 1200.05), (1200.05, 1199.95)])
+def test_a_word_timed_differently_by_two_pieces_appears_once(monkeypatch, first, second):
+    # the piece before the border hears the word at `first`, the piece after it at `second`
+    def words_at(frm, to):
+        t = first if frm < 1190 else second
+        return [[t, t + 0.4, "ciao"]] if frm <= t <= to else []
+    fake_whisper(monkeypatch, words_at)
+    words = tr._transcribe_spans("x", [(0.0, 1200.0), (1200.0, 2400.0)], None, "base")["words"]
+    assert [w[2] for w in words] == ["ciao"]
+
+
+def test_a_forced_language_beats_an_earlier_automatic_one(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    src = tmp_path / "v.wav"
+    src.write_bytes(b"x")
+    key_auto, key_it = tr._cache_key(src, None), tr._cache_key(src, "it")
+    tr.CACHE_DIR.mkdir(parents=True)
+    tr.cache_path(src, None).write_text(json.dumps({"key": key_auto, "language": "la", "words": []}))
+    tr.cache_path(src, "it").write_text(json.dumps({"key": key_it, "language": "it", "words": []}))
+    import os
+    os.utime(tr.cache_path(src, "it"), (1, 1))          # the forced one is even the older file
+    assert tr.cached_transcript(src)["language"] == "it"
+
+
+@pytest.mark.parametrize("code", ["pt-BR", "IT", "italiano", "xx"])
+def test_an_unknown_language_code_is_refused_with_a_plain_message(code):
+    from content_engine.errors import RecipeError
+    with pytest.raises(RecipeError, match="lingua"):
+        tr.check_language(code)

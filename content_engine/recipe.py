@@ -69,8 +69,12 @@ def load_recipe(path):
     if not isinstance(hook, str):
         raise RecipeError("\"hook\" deve essere un testo")
 
+    language = data.get("language")
+    if language is not None:
+        from content_engine.transcript import check_language
+        check_language(language)
     transcript = data.get("transcript")
     return Recipe(id=clip_id, source=str(data["source"]), base_dir=path.parent.resolve(), rights=rights,
-                  segments=[_check_segment(s) for s in segments], hook=hook, language=data.get("language"),
+                  segments=[_check_segment(s) for s in segments], hook=hook, language=language,
                   transcript=(path.parent / transcript).resolve() if transcript else None,
                   ignored=sorted(set(data) - KNOWN_KEYS))

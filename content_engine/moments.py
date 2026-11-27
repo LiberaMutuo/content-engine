@@ -24,12 +24,21 @@ STRONG_WORDS = {
     # Spanish
     "increible": 1.6, "locura": 1.4, "dios": 1.2, "mira": 1.0, "espera": 1.2, "verdad": 1.2,
 }
-# promotions and stream calls to action, matched inside the lowercase text
-PROMO = ("iscriv", "subscribe", "abonea", "suscrib", "suscrí", "link in bio", "link nella bio",
-         "link in descrizione", "link in description", "codice sconto", "discount code", "use code", "sponsor",
-         "giveaway", "follow me", "follow button", "hit that follow", "hit the follow", "hit the heart",
-         "go to twitch", "twitch prime", "turn on notifications", "campanella", "seguimi", "seguitemi",
-         "metti like", "lascia un like", "discord", "instagram", "donation", "donazion", "super chat")
+# promotions and calls to action: whole phrases, so ordinary talk about Instagram or a school bell is not promo
+PROMO = [re.compile(p) for p in (
+    # Italian
+    r"\biscriv(iti|etevi)\b", r"\b(attiva|attivate|attivare) la campanella\b", r"\blink (in|nella) (bio|descrizione)\b",
+    r"\bcodice sconto\b", r"\b(metti|mettete|lascia|lasciate) (un |il )?like\b", r"\bseguit(e|emi)\b",
+    r"\bseguimi su\b", r"\b(entra|entrate|unisciti|unitevi) (nel|al|nella) (mio |nostro )?discord\b",
+    r"\bsponsorizzat[oa] da\b", r"\bgiveaway\b",
+    # English
+    r"\bsubscribe\b", r"\blink in (the |my )?(bio|description)\b", r"\b(discount|promo) code\b",
+    r"\b(hit|smash|press|tap) (that|the) (follow|like|heart|subscribe|bell)\b", r"\bgo to twitch\b",
+    r"\bfollow (me )?on (twitch|instagram|tiktok|youtube|twitter|kick)\b", r"\bturn on (post )?notifications\b",
+    r"\bjoin (the|my|our) discord\b", r"\bsponsored by\b", r"\btwitch prime\b", r"\bsuper ?chat\b",
+    # Romanian, Spanish
+    r"\baboneaz[aă]-te\b", r"\babona[țt]i-v[aă]\b", r"\bsuscr[ií]be(te|os)\b",
+)]
 MUTE_LUFS = -50.0
 DEAD_MIN = 1.5
 SETUP = 6.0          # seconds of build-up kept before the strongest utterance
@@ -55,7 +64,7 @@ def _token(word):
 
 def is_promo(text):
     t = text.lower()
-    return any(p in t for p in PROMO)
+    return any(p.search(t) for p in PROMO)
 
 
 def mmss(t):
@@ -169,11 +178,11 @@ def _subtract(spans, holes):
 def _dead(words, vol, a, b):
     """Inside [a, b]: silent stretches ("mute") and stretches with sound but no words ("no_speech"), each
     longer than 1.5 s, never overlapping. In talk both are cut; in gameplay "no_speech" is often action."""
-    mute = vol.mute_runs(a, b)
-    inside = [w for w in words if a <= w[0] and w[1] <= b]
-    edges = [a] + [x for w in inside for x in (w[0], w[1])] + [b]
+    mute = [(s, e) for s, e in vol.mute_runs(a, b) if e - s > DEAD_MIN]
+    heard = [(max(a, w[0]), min(b, w[1])) for w in words if w[1] > a and w[0] < b]    # words cut by the edges too
+    edges = [a] + [x for w in heard for x in w] + [b]
     gaps = [(x, y) for x, y in zip(edges[0::2], edges[1::2]) if y - x > DEAD_MIN]
-    dead = [(s, e, "mute") for s, e in mute if e - s > DEAD_MIN]
+    dead = [(s, e, "mute") for s, e in mute]
     dead += [(s, e, "no_speech") for s, e in _subtract(gaps, mute) if e - s > DEAD_MIN]
     return sorted((round(float(s), 2), round(float(e), 2), kind) for s, e, kind in dead)
 
