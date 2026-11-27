@@ -1,7 +1,12 @@
 """Reframing plans from fake face boxes: the dense logic, tested at module level."""
 import pytest
 
+import json
+import subprocess
+
+from content_engine import reframe as rf
 from content_engine.reframe import FPS, Face, MAX_STEP, plan_follow, plan_speaker, plan_stack
+from tests.media import make_video
 
 W, H = 1920, 1080
 
@@ -12,10 +17,11 @@ def face_at(cx, cy, size=180, activity=0.0):
 
 def samples(duration, where, step=0.2):
     """`where(t)` -> list of faces (or [] when lost), sampled every `step` seconds."""
-    out, t = [], 0.0
-    while t < duration:
-        out.append((round(t, 3), where(t)))
-        t += step
+    out, k = [], 0
+    while round(k * step, 3) < duration:
+        t = round(k * step, 3)                   # no drift: the sample at 2.0 s is really at 2.0 s
+        out.append((t, where(t)))
+        k += 1
     return out
 
 
@@ -58,8 +64,9 @@ def test_small_detection_jitter_does_not_move_the_crop():
     assert max(xs) - min(xs) <= 4
 
 
-def test_a_sudden_move_is_followed_smoothly_never_jumping():
-    where = lambda t: [face_at(500 if t < 3 else 1400, 380)]
+def test_a_quick_move_is_followed_smoothly_never_jumping():
+    # 900 px in one second: fast for a person, but each sample moves less than a camera change does
+    where = lambda t: [face_at(500 + 900 * min(1.0, max(0.0, t - 3)), 380)]
     plan = plan_follow(samples(8, where), W, H, duration=8)
     assert max_jump(plan) <= MAX_STEP * W + 1
     rx, _ = face_center_in_crop(plan, 8 * FPS - 1, 1400, 380)
@@ -105,7 +112,9 @@ def test_a_short_reply_does_not_make_the_crop_flicker():
     assert plan.cuts == []
 
 
-def test_speaker_mode_with_one_person_just_follows_them():
+def test_speaker_mode_with_one_person_just_follows_them_and_there_is_no_separate_speaker_value():
+    from content_engine.recipe import REFRAMES
+    assert "speaker" not in REFRAMES
     plan = plan_speaker(samples(5, lambda t: [face_at(900, 380, activity=0.5)]), W, H, duration=5)
     assert plan.cuts == [] and plan.found
 
@@ -126,11 +135,6 @@ def test_stack_mode_needs_two_people():
 
 
 # --- the render applies the plan (a fake detector finds the coloured squares) ------------------------------
-import json
-import subprocess
-
-from content_engine import reframe as rf
-from tests.media import make_video
 
 
 def square_video(path, secs, boxes):
@@ -244,3 +248,174 @@ def test_one_person_walking_across_is_not_taken_for_two_people():
         rx, _ = face_center_in_crop(plan, frame, cx(frame / FPS), 380)
         assert 0.3 <= rx <= 0.7, (frame, rx)
     assert plan_stack(samples(6, lambda t: [face_at(cx(t), 380)]), W, H) is None
+
+
+
+# --- cuts, framing limits and two people: findings of the review --------------------------------------------
+def test_at_a_recipe_cut_the_crop_jumps_with_the_face():
+    where = lambda t: [face_at(400 if t < 2.0 else 1500, 380)]
+    plan = plan_follow(samples(5, where), W, H, duration=5, cuts=[2.0])
+    rx, _ = face_center_in_crop(plan, int(2.0 * FPS), 1500, 380)
+    assert 0.3 <= rx <= 0.7
+    assert max_jump(plan, allowed=[2.0]) <= MAX_STEP * W + 1
+
+
+def test_a_camera_change_inside_a_segment_is_a_cut_too():
+    where = lambda t: [face_at(400 if t < 2.0 else 1500, 380)]
+    plan = plan_follow(samples(5, where), W, H, duration=5)
+    rx, _ = face_center_in_crop(plan, int(2.2 * FPS), 1500, 380)
+    assert 0.3 <= rx <= 0.7
+    assert plan.cuts and abs(plan.cuts[0] - 2.0) <= 0.21
+
+
+@pytest.mark.parametrize("cy", [380, 594])
+def test_a_face_down_to_55_percent_of_the_frame_still_sits_in_the_upper_third(cy):
+    plan = plan_follow(samples(4, lambda t: [face_at(960, cy)]), W, H, duration=4)
+    _, ry = face_center_in_crop(plan, 2 * FPS, 960, cy)
+    assert ry <= 1 / 3 + 0.005
+    assert not plan.notes
+
+
+def test_a_face_too_low_for_the_upper_third_is_reported():
+    plan = plan_follow(samples(4, lambda t: [face_at(960, 760)]), W, H, duration=4)
+    assert any("terzo superiore" in n for n in plan.notes)
+
+
+def test_leaning_down_a_little_does_not_leave_the_upper_third():
+    where = lambda t: [face_at(960, 380 if t < 2 else 425)]
+    plan = plan_follow(samples(6, where), W, H, duration=6)
+    _, ry = face_center_in_crop(plan, 6 * FPS - 1, 960, 425)
+    assert ry <= 1 / 3 + 0.005
+
+
+def test_a_source_already_vertical_is_left_whole():
+    plan = plan_follow(samples(3, lambda t: [face_at(540, 700)]), 1080, 1920, duration=3)
+    assert (plan.crop_w, plan.crop_h) == (1080, 1920)
+    assert set(plan.positions) == {(0, 0)}
+
+
+def test_a_source_taller_than_9_16_is_cropped_at_9_16_not_squashed():
+    plan = plan_follow(samples(3, lambda t: [face_at(540, 700)]), 1080, 2400, duration=3)
+    assert plan.crop_w <= 1080 and abs(plan.crop_w / plan.crop_h - 9 / 16) < 0.01
+
+
+def test_a_close_up_face_keeps_room_around_it():
+    plan = plan_follow(samples(3, lambda t: [face_at(640, 300, size=400)]), 1280, 720, duration=3)
+    assert plan.crop_w >= 1.4 * 400 or plan.crop_w >= 720 * 9 / 16 - 2
+
+
+def talks(spans):
+    """Left person talks inside `spans` [(t0, t1)], the right one otherwise."""
+    def where(t):
+        left = any(a <= t < b for a, b in spans)
+        return [face_at(560, 400, activity=0.9 if left else 0.05), face_at(1360, 400, activity=0.05 if left else 0.9)]
+    return where
+
+
+def test_speaker_mode_does_not_get_stuck_when_the_next_turn_comes_soon():
+    # right talks 0-2, left 2-3.4, right again from 3.4 to the end
+    plan = plan_speaker(samples(15, talks([(2.0, 3.4)])), W, H, duration=15)
+    for t in (6.0, 10.0, 14.0):
+        rx, _ = face_center_in_crop(plan, int(t * FPS), 1360, 400)
+        assert 0.3 <= rx <= 0.7, (t, rx)
+
+
+def test_the_first_shot_is_never_shorter_than_the_minimum():
+    plan = plan_speaker(samples(8, talks([(0.0, 0.4)])), W, H, duration=8)
+    assert all(c >= rf.MIN_SHOT for c in plan.cuts)
+
+
+def test_speaker_mode_holds_still_while_both_faces_are_lost():
+    where = lambda t: [] if 3.0 <= t < 4.0 else two_people(switch_every=100)(t)
+    plan = plan_speaker(samples(8, where), W, H, duration=8)
+    assert plan.cuts == []
+    xs = {plan.positions[f][0] for f in range(int(2.5 * FPS), int(4.5 * FPS))}
+    assert len(xs) == 1
+
+
+def test_with_two_people_the_lower_face_also_sits_in_the_upper_third():
+    where = lambda t: [face_at(560, 380, activity=0.9 if t < 4 else 0.05),
+                       face_at(1360, 560, activity=0.05 if t < 4 else 0.9)]
+    plan = plan_speaker(samples(8, where), W, H, duration=8)
+    for t, cx, cy in [(2.0, 560, 380), (7.0, 1360, 560)]:
+        rx, ry = face_center_in_crop(plan, int(t * FPS), cx, cy)
+        assert 0.3 <= rx <= 0.7 and ry <= 1 / 3 + 0.005, (t, rx, ry)
+
+
+def test_two_people_side_by_side_are_framed_together():
+    where = lambda t: [face_at(800, 400, size=120, activity=0.9 if t < 3 else 0.0),
+                       face_at(1000, 400, size=120, activity=0.0 if t < 3 else 0.9)]
+    plan = plan_speaker(samples(6, where), W, H, duration=6)
+    assert plan.cuts == []
+    for frame in (FPS, 5 * FPS):
+        for cx in (800, 1000):
+            rx, _ = face_center_in_crop(plan, frame, cx, 400)
+            assert 0.05 <= rx <= 0.95
+
+
+def test_stack_does_not_crash_when_people_change_places():
+    where = lambda t: [face_at(100, 400), face_at(1100, 400)] if int(t / 0.2) % 2 else [face_at(800, 400), face_at(1800, 400)]
+    assert len(plan_stack(samples(4, where), W, H)) == 2
+
+
+def test_in_stack_mode_the_top_face_sits_below_the_hook():
+    (x, y, w, h), _ = plan_stack(samples(4, two_people()), W, H)
+    assert (400 - y) / h >= 0.55
+
+
+# --- render: what reaches the video -----------------------------------------------------------------------
+def grid_video(path, secs, fps, square_x):
+    """A still background with no repeating pattern (a chirp: stripes closer and closer, so a shift can be
+    measured without ambiguity) and a white square moving as `square_x` (in t)."""
+    bg = path.with_name("chirp.png")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=1920x1080:d=1",
+                    "-vf", "format=gray,geq=lum='128+90*sin(X*X/4000)'", "-frames:v", "1", str(bg)], check=True)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-framerate", str(fps), "-t", str(secs),
+                    "-i", str(bg), "-f", "lavfi", "-i", f"color=c=white:s=160x160:r={fps}:d={secs}",
+                    "-f", "lavfi", "-i", f"sine=frequency=300:duration={secs}",
+                    "-filter_complex", f"[0:v][1:v]overlay=x='{square_x}':y=300[v]", "-map", "[v]", "-map", "2:a",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                    str(path)], check=True)
+
+
+def crop_shifts(clip):
+    """Horizontal shift of the grid between consecutive frames of the Clip, in Clip pixels."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(clip), "-vf", "crop=1080:40:0:1500",
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+    rows = np.frombuffer(raw, np.uint8).reshape(-1, 40, 1080).mean(axis=1)
+    out = []
+    for a, b in zip(rows, rows[1:]):
+        a, b = a - a.mean(), b - b.mean()
+        best = max(range(-60, 61), key=lambda d: float((a[max(0, d):1080 + min(0, d)] * b[max(0, -d):1080 - max(0, d)]).sum()))
+        out.append(abs(best))
+    return out
+
+
+@pytest.mark.parametrize("fps", [30, 25])
+def test_in_the_rendered_clip_the_crop_moves_smoothly(tmp_path, monkeypatch, fps):
+    x = lambda t: 200 + 200 * t
+    grid_video(tmp_path / "v.mp4", 6, fps, "200+200*t")
+    result = render_recipe(tmp_path, monkeypatch, "auto", fake_detector(lambda t: [rf.Face(x(t), 300, 160, 160)]),
+                           [[0.0, 6.0]])
+    shifts = crop_shifts(result.clip)
+    scale = 1920 / 1000                       # Clip pixels per source pixel (crop height 1000 here)
+    assert max(shifts) <= MAX_STEP * W * scale + 3, shifts
+    moving = [k for k, v in enumerate(shifts) if v > 0]
+    stalls = [k for k in range(moving[0], moving[-1]) if shifts[k] == 0]
+    assert not stalls, shifts                  # no frame stands still in the middle of a move (stutter)
+
+
+def test_a_rotated_phone_video_is_measured_upright(tmp_path):
+    from content_engine.media import frame_size
+    make_video(tmp_path / "flat.mp4", secs=1.0, size=(1280, 720))
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-display_rotation", "90", "-i", str(tmp_path / "flat.mp4"),
+                    "-c", "copy", str(tmp_path / "rot.mp4")], check=True)
+    assert frame_size(tmp_path / "rot.mp4") == (720, 1280)
+
+
+def test_a_detection_that_cannot_read_the_video_is_an_error_not_no_faces(tmp_path):
+    from content_engine.errors import RenderError
+    (tmp_path / "broken.mp4").write_bytes(b"not a video")
+    with pytest.raises(RenderError):
+        rf.detect_faces([(tmp_path / "broken.mp4", 0.0, 0.0, 2.0)])

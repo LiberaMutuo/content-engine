@@ -2,7 +2,7 @@
 Chunking ported from wastedclips-studio (studio.py: chunks)."""
 import re
 
-W, H = 1080, 1920
+from content_engine.geometry import CLIP_H as H, CLIP_W as W
 CAPTION_Y = 1300
 HOOK_Y = 250
 ACCENT = "&H3B30FF&"         # ASS colours are &HBBGGRR&: this is RGB #FF303B

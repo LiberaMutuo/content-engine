@@ -8,7 +8,7 @@ from content_engine.ids import is_valid_id
 
 RIGHTS = ("campagna", "cliente", "proprio")
 KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript", "reframe"}
-REFRAMES = ("center", "auto", "speaker", "stack")
+REFRAMES = ("center", "auto", "stack")
 
 
 @dataclass
@@ -21,7 +21,7 @@ class Recipe:
     hook: str = ""
     language: str | None = None
     transcript: Path | None = None
-    reframe: str = "center"                         # center | auto | speaker | stack (content_engine.reframe)
+    reframe: str = "center"                         # center | auto | stack (content_engine.reframe)
     ignored: list = field(default_factory=list)     # keys the engine does not use (yet)
 
     @property
@@ -75,7 +75,7 @@ def load_recipe(path):
     if reframe not in REFRAMES:
         raise RecipeError(f"\"reframe\" non valido: {reframe!r}. Valori: {', '.join(REFRAMES)} "
                           "(center = ritaglio al centro, auto = segue il volto o chi parla, "
-                          "speaker = taglia su chi parla, stack = due persone una sopra l'altra)")
+                          "stack = due persone una sopra l'altra)")
     language = data.get("language")
     if language is not None:
         from content_engine.transcript import check_language

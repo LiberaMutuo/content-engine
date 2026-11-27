@@ -9,7 +9,8 @@ from pathlib import Path
 from content_engine import reframe
 from content_engine.captions import CAPTION_Y, H, W, clip_words, write_ass
 from content_engine.errors import RecipeError, RenderError
-from content_engine.media import streams
+from content_engine.geometry import FPS
+from content_engine.media import frame_size, streams
 from content_engine.sources import DEFAULT_MARGIN, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
                                       language_notice, load_transcript, transcribe_parts, transcript_for)
@@ -18,7 +19,6 @@ TARGET_LUFS = -14.0
 LUFS_TOLERANCE = 0.7
 MAX_TRUE_PEAK = -1.0
 SILENT_LUFS = -60.0
-FPS = 30
 END_SLACK = 0.05            # containers round durations: a Segmento may end this much past the stream
 
 
@@ -179,13 +179,13 @@ def _transcript(source, s, recipe, inputs):
     return data
 
 
-def _picture(recipe, inputs, cmd_file, notices):
-    """The filter that makes the vertical frame, and the caption height that goes with it. Writes the crop
-    moves (ffmpeg sendcmd) to `cmd_file` when the crop follows a face."""
+def _picture(recipe, inputs, cuts, cmd_file, notices):
+    """The filter that makes the vertical frame, and the caption height that goes with it. When the crop
+    follows a face its moves go to `cmd_file` (ffmpeg sendcmd), one line per change, timed half a frame
+    early so each lands on its own frame of the 30 fps timeline; `cuts` are the Segmento starts (Clip time)."""
     if recipe.reframe == "center":
         return CENTRE_CROP, CAPTION_Y
-    first = inputs[0][0]
-    src_w, src_h = reframe._frame_size(first)
+    src_w, src_h = frame_size(inputs[0][0])
     samples = reframe.detect_faces(inputs)
     duration = sum(b - a for _, _, a, b in inputs)
     if recipe.reframe == "stack":
@@ -193,21 +193,23 @@ def _picture(recipe, inputs, cmd_file, notices):
         if panels:
             (x0, y0, w0, h0), (x1, y1, w1, h1) = panels
             half = H // 2
-            return (f"split=2[top][bottom];[top]crop={w0}:{h0}:{x0}:{y0},scale={W}:{half}[p0];"
-                    f"[bottom]crop={w1}:{h1}:{x1}:{y1},scale={W}:{half}[p1];[p0][p1]vstack,setsar=1,fps={FPS}"), half
+            return (f"fps={FPS},split=2[top][bottom];[top]crop={w0}:{h0}:{x0}:{y0},scale={W}:{half}[p0];"
+                    f"[bottom]crop={w1}:{h1}:{x1}:{y1},scale={W}:{half}[p1];[p0][p1]vstack,setsar=1"), half
         notices.append("reframe stack: si vede una sola persona, il ritaglio segue il suo volto")
-    plan = (reframe.plan_follow if recipe.reframe == "stack" else reframe.plan_speaker)(samples, src_w, src_h, duration)
+    plan = reframe.plan_speaker(samples, src_w, src_h, duration, cuts)
     if not plan.found:
         notices.append("reframe: nessun volto trovato, ritaglio al centro")
+    notices.extend(plan.notes)
     lines, last = [], None
     for frame, (x, y) in enumerate(plan.positions):
         if (x, y) != last:
-            lines.append(f"{frame / reframe.FPS:.3f} crop@rf x {x}, crop@rf y {y};")
+            lines.append(f"{max(0.0, (frame - 0.5) / FPS):.4f} crop@rf x {x}, crop@rf y {y};")
             last = (x, y)
     cmd_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     x0, y0 = plan.positions[0]
-    return (f"sendcmd=f={cmd_file.name},crop@rf=w={plan.crop_w}:h={plan.crop_h}:x={x0}:y={y0},"
-            f"scale={W}:{H},setsar=1,fps={FPS}"), CAPTION_Y
+    # ffmpeg runs in out/<id>/: the moves stay in work/<id>/ (the id allows only [A-Za-z0-9_-])
+    return (f"fps={FPS},sendcmd=f=../../{cmd_file.as_posix()},crop@rf=w={plan.crop_w}:h={plan.crop_h}:x={x0}:y={y0},"
+            f"scale={W}:{H},setsar=1"), CAPTION_Y
 
 
 def render(recipe, margin=DEFAULT_MARGIN):
@@ -239,16 +241,12 @@ def render(recipe, margin=DEFAULT_MARGIN):
         t += b - a
         cuts.append(round(t, 3))
     ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
-    cmd_file = out_dir / f"{recipe.id}.reframe.cmd"
+    cmd_file = work_dir / "reframe.cmd"
     master = (work_dir / "master.mov").resolve()
-    try:
-        picture, caption_y = _picture(recipe, inputs, cmd_file, notices)
-        write_ass(out_dir / ass_name, clip_words(transcript["words"], recipe.segments), recipe.hook,
-                  recipe.duration, cuts, caption_y)
-        _run(_master_command(inputs, s.audio is not None, ass_name, master, picture), "montare la clip",
-             cwd=out_dir)
-    finally:
-        cmd_file.unlink(missing_ok=True)
+    picture, caption_y = _picture(recipe, inputs, cuts, cmd_file, notices)
+    write_ass(out_dir / ass_name, clip_words(transcript["words"], recipe.segments), recipe.hook,
+              recipe.duration, cuts, caption_y)
+    _run(_master_command(inputs, s.audio is not None, ass_name, master, picture), "montare la clip", cwd=out_dir)
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
         if level(master, clip) is None and s.audio is not None:

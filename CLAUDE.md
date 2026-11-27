@@ -55,7 +55,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
 - `segments` in secondi del Sorgente; il primo può essere l'anteprima del momento più forte, preso anche da molto più avanti.
 - `hook`: `\n` va a capo, `*parola*` è l'accento colorato.
 - `language` solo se il rilevamento sbaglia o il motore avvisa "lingua incerta".
-- `reframe`: `center` (default), `auto`, `speaker` (taglia su chi parla), `stack`. I volti si cercano 5 volte al secondo con YuNet (`assets/models/`), su CPU: 20 s di video 720p in meno di 3 s.
+- `reframe`: `center` (default), `auto`, `stack`. I volti si cercano 5 volte al secondo con YuNet (`assets/models/`), su CPU: 20 s di video 720p in meno di 3 s. Il volto sta nel terzo superiore; se nel video è troppo in basso il render lo dice (riga `reframe:`).
 - `transcript` (facoltativo): una Trascrizione già pronta (`{"language", "words": [[inizio, fine, parola], ...]}`), invece di trascrivere.
 - Il formato è provvisorio: si fissa in un ADR quando arrivano gli stili dello Studio (ticket 07).
 - Modello Whisper: `small` fino a 30 minuti di video, `base` oltre (2,6 volte più veloce: 10 minuti di live in 34 s contro 89 s). `CONTENT_ENGINE_WHISPER_MODEL` lo forza.
