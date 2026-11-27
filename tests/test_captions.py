@@ -22,3 +22,10 @@ def test_segments_may_go_back_in_time_and_repeat_words():
     out = clip_words([[3.0, 3.3, "boom"]], [[2.9, 3.4], [0.0, 3.4]])
     assert [w[2] for w in out] == ["boom", "boom"]
     assert out[1][0] == 0.5 + 3.0
+
+
+def test_a_caption_never_mixes_words_from_two_sides_of_a_cut():
+    from content_engine.captions import chunks
+    # "boom" closes the 1 s preview; "oggi" opens the story right after the cut at 1.0 s
+    words = [[0.6, 0.95, "boom"], [1.0, 1.3, "oggi"], [1.3, 1.6, "vi"]]
+    assert [c[2] for c in chunks(words, cuts=[1.0])] == ["BOOM", "OGGI VI"]

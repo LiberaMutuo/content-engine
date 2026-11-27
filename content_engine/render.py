@@ -1,37 +1,78 @@
 """From a Ricetta to a Clip: cut the Segmenti, crop to 9:16, burn captions and hook, level the audio.
-Audio levelling ported from wastedclips-studio (studio.py: level_fix)."""
+Audio levelling adapted from wastedclips-studio (studio.py: level_fix)."""
 import json
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from content_engine.captions import H, W, clip_words, write_ass
-from content_engine.recipe import RecipeError
-from content_engine.transcript import load_transcript, transcript_for
+from content_engine.errors import RecipeError, RenderError
+from content_engine.sources import source_file
+from content_engine.transcript import language_notice, load_transcript, transcript_for
 
 TARGET_LUFS = -14.0
 LUFS_TOLERANCE = 0.7
 MAX_TRUE_PEAK = -1.0
+SILENT_LUFS = -60.0
 FPS = 30
+END_SLACK = 0.05            # containers round durations: a Segmento may end this much past the stream
 
 
-class RenderError(RuntimeError):
-    """ffmpeg failed; the message is meant for Bogdan."""
+@dataclass
+class Streams:
+    video: float            # seconds of video
+    audio: float | None     # seconds of audio, None when the Sorgente has no audio track
 
 
-def _run(cmd, cwd=None):
+@dataclass
+class Rendered:
+    clip: Path
+    notices: list
+
+
+def _run(cmd, what, cwd=None):
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if r.returncode < 0:
+        raise RenderError(f"ffmpeg è stato fermato dal sistema mentre cercava di {what} "
+                          f"(segnale {-r.returncode}): di solito è memoria finita")
     if r.returncode != 0:
-        tail = "\n".join(r.stderr.strip().splitlines()[-6:])
-        raise RenderError(f"ffmpeg non è riuscito a montare la clip:\n{tail}")
+        tail = "\n".join(r.stderr.strip().splitlines()[-6:]) or f"codice di uscita {r.returncode}"
+        raise RenderError(f"ffmpeg non è riuscito a {what}:\n{tail}")
     return r
 
 
-def probe(path):
-    out = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json",
-                str(path)]).stdout
-    data = json.loads(out)
-    return float(data["format"]["duration"]), any(s["codec_type"] == "audio" for s in data.get("streams", []))
+def streams(path):
+    """Video and audio durations of the Sorgente, stream by stream (the container keeps only the longest)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration",
+                        "-of", "json", str(path)], capture_output=True, text=True)
+    try:
+        data = json.loads(r.stdout)
+        container = float(data["format"]["duration"])
+    except (json.JSONDecodeError, KeyError, ValueError):
+        raise RenderError(f"non riesco a leggere il sorgente {Path(path).name}: è un video valido?")
+
+    def length(kind):
+        found = [s for s in data.get("streams", []) if s.get("codec_type") == kind]
+        if not found:
+            return None
+        try:
+            return float(found[0]["duration"])
+        except (KeyError, ValueError):      # mkv/webm: no per-stream duration
+            return container
+
+    video = length("video")
+    if video is None:
+        raise RenderError(f"il sorgente {Path(path).name} non ha video")
+    return Streams(video=video, audio=length("audio"))
+
+
+def check_segments(segments, s):
+    for a, b in segments:
+        if b > s.video + END_SLACK:
+            raise RecipeError(f"segmento [{a}, {b}] oltre la fine del video del sorgente ({s.video:.2f} s)")
+        if s.audio is not None and b > s.audio + END_SLACK:
+            raise RecipeError(f"segmento [{a}, {b}] oltre la fine dell'audio del sorgente ({s.audio:.2f} s)")
 
 
 def measure(path):
@@ -48,30 +89,34 @@ def _level_ok(lufs, peak):
     return abs(lufs - TARGET_LUFS) <= LUFS_TOLERANCE and peak is not None and peak < MAX_TRUE_PEAK - 0.1
 
 
-def level(path, max_tries=6):
-    """Bring the Clip to -14 LUFS with the true peak under -1 dBTP, video copied untouched.
-    Every try starts again from the original audio: the gain grows by what the limiter took away, and the
-    limiter ceiling drops when AAC overshoot pushes the true peak over the limit. Speech has high peaks,
-    so a single gain + limiter pass loses loudness."""
-    lufs, peak = measure(path)
-    if lufs is None or _level_ok(lufs, peak):
-        return lufs, peak
-    original = path.with_suffix(".orig.mp4")
-    path.replace(original)
-    gain, ceiling_db = TARGET_LUFS - lufs, -1.5
-    best = None
+def _encode_final(master, clip, audio_filter=None):
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(master), "-map", "0:v", "-map", "0:a", "-c:v", "copy"]
+    if audio_filter:
+        cmd += ["-af", audio_filter]
+    cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", str(clip)]
+    _run(cmd, "salvare la clip")
+
+
+def level(master, clip, max_tries=6):
+    """Write `clip` from `master` (video + uncompressed audio) at -14 LUFS with the true peak under -1 dBTP.
+    Every try starts again from the master: the gain grows by what the limiter took, and the limiter ceiling
+    drops when AAC overshoot pushes the true peak over the limit. Returns (lufs, peak), or None for silence."""
+    lufs, _ = measure(master)
+    if lufs is None or lufs <= SILENT_LUFS:
+        _encode_final(master, clip)
+        return None
+    gain, ceiling_db, best = TARGET_LUFS - lufs, -1.5, None
+    tmp = clip.with_name(clip.stem + ".try.mp4")
     try:
         for _ in range(max_tries):
-            tmp = path.with_suffix(".lvl.mp4")
             # 4x oversampling lets the limiter see the peaks between samples (true peak)
-            _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(original), "-c:v", "copy", "-af",
-                  f"volume={gain:.2f}dB,aresample=192000,"
-                  f"alimiter=limit={10 ** (ceiling_db / 20):.4f}:attack=1:release=50:level=false,aresample=48000",
-                  "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", str(tmp)])
+            _encode_final(master, tmp, f"volume={gain:.2f}dB,aresample=192000,"
+                                       f"alimiter=limit={10 ** (ceiling_db / 20):.4f}:attack=1:release=50:level=false,"
+                                       "aresample=48000")
             lufs, peak = measure(tmp)
             score = abs(lufs - TARGET_LUFS) + max(0.0, peak - MAX_TRUE_PEAK + 0.1) * 2
             if best is None or score < best[0]:
-                tmp.replace(path)
+                tmp.replace(clip)
                 best = (score, lufs, peak)
             if _level_ok(lufs, peak):
                 break
@@ -79,65 +124,74 @@ def level(path, max_tries=6):
                 ceiling_db -= 0.5
             gain += TARGET_LUFS - lufs
     finally:
-        tmp = path.with_suffix(".lvl.mp4")
         tmp.unlink(missing_ok=True)
-        if path.exists():
-            original.unlink(missing_ok=True)
-        else:
-            original.replace(path)
     return best[1], best[2]
 
 
-def _filtergraph(segments, has_audio):
-    parts, labels = [], []
-    for i, (a, b) in enumerate(segments):
-        parts.append(f"[0:v]trim=start={a}:end={b},setpts=PTS-STARTPTS[v{i}]")
-        labels.append(f"[v{i}]")
-        if has_audio:
-            parts.append(f"[0:a]atrim=start={a}:end={b},asetpts=PTS-STARTPTS[a{i}]")
-            labels.append(f"[a{i}]")
+def _master_command(source, segments, has_audio, ass_name, master):
+    """One input per Segmento, seeked by ffmpeg: decoding only what each cut needs keeps memory flat even
+    when the preview comes from far ahead in the Sorgente."""
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    for a, b in segments:
+        cmd += ["-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", str(source)]
     n = len(segments)
-    parts.append("".join(labels) + f"concat=n={n}:v=1:a={1 if has_audio else 0}" + ("[vc][ac]" if has_audio else "[vc]"))
-    parts.append(f"[vc]crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},"
-                 "ass=clip.ass[vout]")
-    if has_audio:
-        parts.append(f"[ac]aresample=48000,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[aout]")
-    return ";".join(parts)
-
-
-def render(recipe, out_root="out", work_root="work"):
-    """Render `recipe` to out/<id>/<id>.mp4 (plus the .ass used for captions and hook). Returns the Clip path."""
-    duration, has_audio = probe(recipe.source)
-    for a, b in recipe.segments:
-        if b > duration + 0.05:
-            raise RecipeError(f"segmento [{a}, {b}] oltre la fine del sorgente ({duration:.2f} s)")
-
-    if recipe.words:
-        transcript = load_transcript(recipe.words)
-    elif has_audio:
-        transcript = transcript_for(recipe.source, Path(work_root) / recipe.id / "transcript.json", recipe.language)
-    else:
-        transcript = {"language": None, "words": []}
-
-    out_dir = Path(out_root) / recipe.id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    clip = (out_dir / f"{recipe.id}.mp4").resolve()
-    write_ass(out_dir / f"{recipe.id}.ass", clip_words(transcript["words"], recipe.segments), recipe.hook,
-              recipe.duration)
-    # libass reads the subtitle file relative to ffmpeg's working directory: a fixed name avoids escaping paths
-    (out_dir / "clip.ass").write_text((out_dir / f"{recipe.id}.ass").read_text(encoding="utf-8"), encoding="utf-8")
-
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(recipe.source)]
     if not has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-    cmd += ["-filter_complex", _filtergraph(recipe.segments, has_audio), "-map", "[vout]",
-            "-map", "[aout]" if has_audio else "1:a", "-t", f"{recipe.duration:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", str(clip)]
+    parts, labels = [], []
+    for i in range(len(segments)):
+        parts.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
+        labels.append(f"[v{i}]")
+        if has_audio:
+            parts.append(f"[{i}:a]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+            labels.append(f"[a{i}]")
+    parts.append("".join(labels) + f"concat=n={n}:v=1:a={int(has_audio)}" + ("[vc][ac]" if has_audio else "[vc]"))
+    parts.append(f"[vc]crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS},"
+                 f"ass={ass_name}[vout]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[vout]"]
+    cmd += ["-map", "[ac]" if has_audio else f"{n}:a"]
+    duration = sum(b - a for a, b in segments)
+    cmd += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "pcm_s16le", "-ar", "48000", str(master)]
+    return cmd
+
+
+def render(recipe):
+    """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (hook and captions).
+    Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
+    source = source_file(recipe.source, recipe.base_dir)
+    s = streams(source)
+    check_segments(recipe.segments, s)
+    notices = []
+
+    if recipe.transcript:
+        transcript = load_transcript(recipe.transcript)
+    elif s.audio is not None:
+        transcript = transcript_for(source, Path("work") / recipe.id / "transcript.json", recipe.language)
+        note = language_notice(transcript, recipe.language)
+        if note:
+            notices.append(note)
+    else:
+        transcript = {"language": None, "words": []}
+        notices.append("il sorgente è senza audio: la clip è muta e senza sottotitoli")
+
+    out_dir, work_dir = Path("out") / recipe.id, Path("work") / recipe.id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    cuts, t = [], 0.0
+    for a, b in recipe.segments[:-1]:
+        t += b - a
+        cuts.append(round(t, 3))
+    ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
+    write_ass(out_dir / ass_name, clip_words(transcript["words"], recipe.segments), recipe.hook, recipe.duration,
+              cuts)
+
+    master = (work_dir / "master.mov").resolve()
+    _run(_master_command(source, recipe.segments, s.audio is not None, ass_name, master), "montare la clip",
+         cwd=out_dir)
+    clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
-        _run(cmd, cwd=out_dir)
+        if level(master, clip) is None and s.audio is not None:
+            notices.append("l'audio del sorgente è muto: la clip esce senza suono")
     finally:
-        (out_dir / "clip.ass").unlink(missing_ok=True)
-    if has_audio:
-        level(clip)
-    return clip
+        master.unlink(missing_ok=True)
+    return Rendered(clip=clip, notices=notices)

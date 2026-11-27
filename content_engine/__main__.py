@@ -6,14 +6,17 @@ from content_engine import doctor
 
 
 def render_command(args):
-    from content_engine.recipe import RecipeError, load_recipe
-    from content_engine.render import RenderError, render
+    from content_engine.errors import EngineError
+    from content_engine.recipe import load_recipe
+    from content_engine.render import render
     try:
-        clip = render(load_recipe(args.recipe))
-    except (RecipeError, RenderError) as e:
+        result = render(load_recipe(args.recipe))
+    except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
-    print(clip)
+    for note in result.notices:
+        print(f"attenzione: {note}")
+    print(result.clip)
     return 0
 
 
