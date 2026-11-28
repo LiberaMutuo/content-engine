@@ -1,15 +1,21 @@
-"""From a Ricetta to a Clip: cut the Segmenti, crop to 9:16, burn captions and hook, level the audio.
-Audio levelling adapted from wastedclips-studio (studio.py: level_fix)."""
+"""From a Ricetta to a Clip: cut the Segmenti (sped up where asked), build the picture (talk reframing or game +
+webcam layouts) with hook, captions, Note, final question and effects, mix the sound with our own effects, level
+it to -14 LUFS. Adapted from wastedclips-studio (studio.py: render, level_fix)."""
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from content_engine import quality, reframe
-from content_engine.captions import CAPTION_Y, H, W, clip_words, write_ass
+from content_engine import audio, quality, reframe, sfx
+from content_engine.captions import (ad_event, caption_events, clean_words, cue_event, kinetic_events, note_event,
+                                     write_ass)
 from content_engine.errors import RecipeError, RenderError, SourceError
-from content_engine.geometry import FPS
+from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
+from content_engine.layouts import Graph, decorate, find_webcam, game_picture, places, talk_picture
+from content_engine.overlays import parse_words
+from content_engine.recipe import GAME_LAYOUTS
 from content_engine.media import frame_size, streams
 from content_engine.sources import DEFAULT_MARGIN, NOT_MEASURED, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
@@ -100,35 +106,28 @@ def level(master, clip, max_tries=6):
     return best[1], best[2]
 
 
-CENTRE_CROP = f"crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)',scale={W}:{H},setsar=1,fps={FPS}"
+CENTRE_CROP = f"crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)',scale={W}:{H},setsar=1"
+PRESET = os.environ.get("CONTENT_ENGINE_X264_PRESET", "medium")
+CRF = 17
 
 
-def _master_command(inputs, has_audio, ass_name, master, picture=CENTRE_CROP):
+def _master_command(inputs, timeline, graph, mix, master):
     """One input per Segmento, seeked by ffmpeg: decoding only what each cut needs keeps memory flat even
     when the preview comes from far ahead in the Sorgente. `inputs` are `(file, offset, a, b)`: the Segmento
     a..b (Sorgente time) inside the best-quality file for it (the file itself, or an HD section of a link),
-    which starts at Sorgente time `offset`. `picture` turns the joined video into the 1080x1920 frame
-    (a centre crop, or a reframing from content_engine.reframe)."""
+    which starts at Sorgente time `offset`. Then the stills of `graph` (looped) and the mixed sound."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error"]
     for part, offset, a, b in inputs:
         cmd += ["-ss", f"{a - offset:.3f}", "-to", f"{b - offset:.3f}", "-i", str(part)]
+    for still in graph.images:
+        cmd += ["-loop", "1", "-framerate", str(graph.fps), "-t", f"{timeline.duration:.3f}", "-i", str(still)]
+    cmd += ["-i", str(mix)]
     n = len(inputs)
-    if not has_audio:
-        cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-    parts, labels = [], []
-    for i in range(n):
-        parts.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
-        labels.append(f"[v{i}]")
-        if has_audio:
-            parts.append(f"[{i}:a]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
-            labels.append(f"[a{i}]")
-    parts.append("".join(labels) + f"concat=n={n}:v=1:a={int(has_audio)}" + ("[vc][ac]" if has_audio else "[vc]"))
-    parts.append(f"[vc]{picture},ass={ass_name}[vout]")
-    cmd += ["-filter_complex", ";".join(parts), "-map", "[vout]"]
-    cmd += ["-map", "[ac]" if has_audio else f"{n}:a"]
-    duration = sum(b - a for _, _, a, b in inputs)
-    cmd += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "pcm_s16le", "-ar", "48000", str(master)]
+    joins = [f"[{i}:v]setpts=(PTS-STARTPTS)/{p.speed:.4f}[v{i}]" for i, p in enumerate(timeline.pieces)]
+    joins.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,fps={graph.fps}[joined]")
+    cmd += ["-filter_complex", ";".join(joins + graph.chains), "-map", "[vout]", "-map", f"{n + len(graph.images)}:a",
+            "-t", f"{timeline.duration:.3f}", "-c:v", "libx264", "-preset", PRESET, "-crf", str(CRF),
+            "-pix_fmt", "yuv420p", "-c:a", "pcm_f32le", "-ar", "48000", str(master)]
     return cmd
 
 
@@ -206,24 +205,24 @@ def _transcript(source, s, recipe, inputs):
     return data
 
 
-def _picture(recipe, inputs, cuts, cmd_file, notices):
-    """The filter that makes the vertical frame, and the caption height that goes with it. When the crop
-    follows a face its moves go to `cmd_file` (ffmpeg sendcmd), one line per change, timed half a frame
-    early so each lands on its own frame of the 30 fps timeline; `cuts` are the Segmento starts (Clip time)."""
-    if recipe.reframe == "center":
-        return CENTRE_CROP, CAPTION_Y
+def _talk_frame(recipe, inputs, timeline, cmd_file, notices):
+    """The filter that makes the vertical frame of the talk layouts. When the crop follows a face its moves go to
+    `cmd_file` (ffmpeg sendcmd), one line per change, timed half a frame early so each lands on its own frame
+    of the 30 fps timeline."""
+    if recipe.layout == "center":
+        return CENTRE_CROP
     src_w, src_h = frame_size(inputs[0][0])
-    samples = reframe.detect_faces(inputs)
-    duration = sum(b - a for _, _, a, b in inputs)
-    if recipe.reframe == "stack":
+    samples = [(round(timeline.from_unsped(t), 3), faces) for t, faces in reframe.detect_faces(inputs)]
+    duration = timeline.duration
+    if recipe.layout == "stack":
         panels = reframe.plan_stack(samples, src_w, src_h)
         if panels:
             (x0, y0, w0, h0), (x1, y1, w1, h1) = panels
             half = H // 2
-            return (f"fps={FPS},split=2[top][bottom];[top]crop={w0}:{h0}:{x0}:{y0},scale={W}:{half}[p0];"
-                    f"[bottom]crop={w1}:{h1}:{x1}:{y1},scale={W}:{half}[p1];[p0][p1]vstack,setsar=1"), half
+            return (f"split=2[top][bottom];[top]crop={w0}:{h0}:{x0}:{y0},scale={W}:{half}[p0];"
+                    f"[bottom]crop={w1}:{h1}:{x1}:{y1},scale={W}:{half}[p1];[p0][p1]vstack,setsar=1")
         notices.append("reframe stack: si vede una sola persona, il ritaglio segue il suo volto")
-    plan = reframe.plan_speaker(samples, src_w, src_h, duration, cuts)
+    plan = reframe.plan_speaker(samples, src_w, src_h, duration, timeline.cuts)
     if not plan.found:
         notices.append("reframe: nessun volto trovato, ritaglio al centro")
     notices.extend(plan.notes)
@@ -235,21 +234,100 @@ def _picture(recipe, inputs, cuts, cmd_file, notices):
     cmd_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     x0, y0 = plan.positions[0]
     # ffmpeg runs in out/<id>/: the moves stay in work/<id>/ (the id allows only [A-Za-z0-9_-])
-    return (f"fps={FPS},sendcmd=f=../../{cmd_file.as_posix()},crop@rf=w={plan.crop_w}:h={plan.crop_h}:x={x0}:y={y0},"
-            f"scale={W}:{H},setsar=1"), CAPTION_Y
+    return (f"sendcmd=f=../../{cmd_file.as_posix()},crop@rf=w={plan.crop_w}:h={plan.crop_h}:x={x0}:y={y0},"
+            f"scale={W}:{H},setsar=1")
+
+
+def _source_fps(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    try:
+        num, _, den = r.stdout.strip().partition("/")
+        return float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError):
+        return 30.0
+
+
+def beats_on_clip(timeline, beats, punch):
+    """The Ricetta's beats (Sorgente seconds) on the Clip: punch-in stretches (split at cuts), punch sound cues
+    (one where each beat starts, not again after a cut), payoff instants, and the beats the Clip never shows."""
+    zooms, cues, payoffs, missed = [], [], [], []
+    for a, b in beats["punch"]:
+        ranges = timeline.span_to_clip(a, b)
+        if not ranges:
+            missed.append(a)
+            continue
+        starts = timeline.to_clip(a)
+        zooms += ranges
+        cues += [r for r in ranges if any(abs(r[0] - t) < 1e-6 for t in starts)] or ranges[:1]
+    for p in beats["payoff"]:
+        at = timeline.to_clip(p)
+        payoffs += at
+        if not at:
+            missed.append(p)
+    if not punch:
+        zooms, cues = [], []
+    return sorted(zooms), sorted(cues), sorted(payoffs), sorted(missed)
+
+
+def _advice(recipe, words, timeline, payoffs, missed):
+    """Choices that break the editing rules without breaking the Clip: said, not refused."""
+    out = []
+    hook = [(w, a) for w, a in parse_words(recipe.hook, False) if any(c.isalnum() for c in w)]
+    if len(hook) > 8:
+        out.append(f"hook di {len(hook)} parole: le regole dicono al massimo 8 parole")
+    if sum(a for _, a in hook) > 1:
+        out.append("hook con più di una parola d'accento: ne va una sola tra *asterischi*")
+    for p in timeline.pieces:
+        if p.speed != 1.0 and any(p.at <= w[0] < p.at + p.length for w in words):
+            out.append(f"segmento accelerato [{p.start}, {p.end}, {p.speed:g}] con parlato dentro: la voce accelerata "
+                       "suona falsa, accelera solo i tratti senza frasi importanti")
+    for t in payoffs:
+        word = next((w for w in words if w[0] <= t < w[1]), None)
+        if word:
+            out.append(f"payoff a {t:.2f} s della clip sopra la parola \"{word[2]}\": il payoff va su un momento "
+                       "visivo, mai sopra una frase importante")
+    for t in missed:
+        out.append(f"beat a {t} s del sorgente fuori dai segmenti: nessun effetto")
+    if recipe.ad and recipe.rights != "campagna":
+        out.append(f"\"ad\" con diritti \"{recipe.rights}\": la riga AD va solo nelle clip delle campagne a pagamento")
+    return out
+
+
+def _subtitles(recipe, words, timeline, place, ends, notices):
+    """The ASS events: captions (none under a time-skip card or the final question), the kinetic hook, Note,
+    final question, CTA and the paid-partnership line."""
+    duration, (hide_at, ask_at, cta_at) = timeline.duration, ends
+    words = [w for w in words if not any(c["at"] - 0.05 <= w[0] < c["at"] + c["dur"] for c in recipe.cards)]
+    events = caption_events(recipe.captions, words, place.cap_y, hide_at, timeline.cuts)
+    if recipe.hook and recipe.hook_style == "kinetic":
+        events += kinetic_events(recipe.hook, hide_at)
+    for note in recipe.notes:
+        if note["from"] >= duration:
+            notices.append(f"nota oltre la fine della clip ({duration:.1f} s), non montata: {note['text'][:40]!r}")
+            continue
+        events.append(note_event({**note, "to": min(note["to"], duration)}, int(note.get("y", place.note_y))))
+    if recipe.ask:
+        events.append(cue_event(recipe.ask["text"], ask_at, ask_at + recipe.ask["secs"], place.cue_y))
+    if recipe.cta:
+        events.append(cue_event(recipe.cta, cta_at, duration, place.cue_y))
+    if recipe.ad:
+        events.append(ad_event(place.ad_y, min(3.0, duration)))
+    return events
 
 
 def render(recipe, margin=DEFAULT_MARGIN):
-    """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (hook and captions).
+    """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (captions and the other subtitles).
     Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
     source = open_source(recipe.source, recipe.base_dir, margin=margin)
     s = source.streams()
     if s.video is None:
         raise RenderError(f"il sorgente {recipe.source} non ha video")
-    check_segments(recipe.segments, s)
+    timeline = recipe.timeline
+    check_segments(timeline.segments, s)
     notices = [f"campo della ricetta non usato (ancora): \"{k}\"" for k in recipe.ignored]
-    check_quality(source, recipe.segments)
-    inputs = clip_inputs(source, recipe.segments)
+    check_quality(source, timeline.segments)
+    inputs = clip_inputs(source, timeline.segments)
     if recipe.transcript:
         transcript = load_transcript(recipe.transcript)
     elif s.audio is not None:
@@ -260,25 +338,53 @@ def render(recipe, margin=DEFAULT_MARGIN):
     else:
         transcript = {"language": None, "words": []}
         notices.append("il sorgente è senza audio: la clip è muta e senza sottotitoli")
+    words = timeline.words(clean_words(transcript["words"], recipe.fixes))
 
-    out_dir, work_dir = Path("out") / recipe.id, Path("work") / recipe.id
+    out_dir, work_dir = Path("out") / recipe.id, (Path("work") / recipe.id)
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
-    cuts, t = [], 0.0
-    for a, b in recipe.segments[:-1]:
-        t += b - a
-        cuts.append(round(t, 3))
+    work_dir = work_dir.resolve()
+    game = recipe.layout in GAME_LAYOUTS
+    fps = recipe.fps or (60 if game and _source_fps(inputs[0][0]) >= 50 else 30)
+    if not game and fps != FPS:
+        notices.append("fps 60 vale solo per i layout di gioco: la clip esce a 30")
+        fps = FPS
+    place = places(recipe)
+    duration = timeline.duration
+    punches, cues, payoffs, missed = beats_on_clip(timeline, recipe.beats, "punch" in recipe.fx)
+    notices += _advice(recipe, words, timeline, payoffs, missed)
+    cta_at = duration - recipe.cta_secs if recipe.cta else None
+    hide_at = cta_at if cta_at is not None else duration
+    ask_at = hide_at - recipe.ask["secs"] if recipe.ask else None
+    if ask_at is not None:
+        hide_at = ask_at
+    if hide_at <= 0:
+        raise RecipeError(f"la clip dura {duration:.1f} s: troppo poco per la domanda finale e la CTA")
+
+    g = Graph(first_input=len(inputs), fps=fps, duration=duration, work=work_dir)
+    if game:
+        src_w, src_h = frame_size(inputs[0][0])
+        face = recipe.face or (find_webcam(inputs, src_w, src_h, notices) if recipe.needs_webcam else None)
+        game_picture(g, recipe, src_w, src_h, face, punches, payoffs)
+    else:
+        frame = _talk_frame(recipe, inputs, timeline, Path("work") / recipe.id / "reframe.cmd", notices)
+        talk_picture(g, recipe, frame, punches, payoffs)
     ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
-    cmd_file = work_dir / "reframe.cmd"
-    master = (work_dir / "master.mov").resolve()
-    picture, caption_y = _picture(recipe, inputs, cuts, cmd_file, notices)
-    write_ass(out_dir / ass_name, clip_words(transcript["words"], recipe.segments), recipe.hook,
-              recipe.duration, cuts, caption_y)
-    _run(_master_command(inputs, s.audio is not None, ass_name, master, picture), "montare la clip", cwd=out_dir)
+    write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices))
+    decorate(g, recipe, place, hide_at, payoffs, ass_name)
+
+    has_audio = s.audio is not None
+    sounds = (sfx.pack_events(recipe.sfx, cues, payoffs, ask_at if ask_at is not None else cta_at)
+              + sfx.card_sounds(recipe.cards)) if has_audio else []
+    mix, master = work_dir / "mix.wav", work_dir / "master.mov"
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
-        if level(master, clip) is None and s.audio is not None:
+        audio.mix(inputs, timeline, mix, sounds, recipe.cards, recipe.voice_focus, recipe.game_bed,
+                  has_audio=has_audio)
+        _run(_master_command(inputs, timeline, g, mix, master), "montare la clip", cwd=out_dir)
+        if level(master, clip) is None and has_audio:
             notices.append("l'audio del sorgente è muto: la clip esce senza suono")
     finally:
         master.unlink(missing_ok=True)
+        mix.unlink(missing_ok=True)
     return Rendered(clip=clip, notices=notices)

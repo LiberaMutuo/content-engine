@@ -5,7 +5,11 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-SPEECH_MODEL = Path(__file__).resolve().parents[1] / "assets" / "models" / "speech.rnnn"
+# paths written out here on purpose: the doctor must run even when numpy or Pillow, which the modules that use
+# these files need, are missing
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
+SPEECH_MODEL = ASSETS / "models" / "speech.rnnn"
+ANTON = ASSETS / "fonts" / "Anton-Regular.ttf"
 FONTS = {"font Inter": "Inter:black", "font Noto Color Emoji": "Noto Color Emoji"}
 RUN_SETUP = "lancia ./setup.sh"
 REINSTALL_FFMPEG = "questo ffmpeg è incompleto: reinstalla il pacchetto completo (apt install ffmpeg)"
@@ -48,6 +52,7 @@ def _face_model_loads():
     try:
         import cv2
         from content_engine.reframe import MODEL
+        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
         cv2.FaceDetectorYN.create(str(MODEL), "", (320, 240))
         return True
     except Exception:           # noqa: BLE001 - any failure means the model cannot be used
@@ -63,6 +68,15 @@ def _speech_filter_runs():
                         "-i", "sine=frequency=300:duration=0.5:sample_rate=48000",
                         "-af", f"arnndn=m='{model}'", "-f", "null", "-"], capture_output=True, text=True)
     return r.returncode == 0
+
+
+def _sounds_made():
+    """True when our own sound effects can be made (they are synthesized, never downloaded)."""
+    try:
+        from content_engine import sfx
+        return all(sfx.sound_file(name).is_file() for name in sfx.NAMES)
+    except Exception:           # noqa: BLE001 - any failure means the sounds cannot be made
+        return False
 
 
 def run_checks():
@@ -82,6 +96,9 @@ def run_checks():
         Check("modello YuNet (cerca i volti per il ritaglio)", _face_model_loads(),
               hint="manca assets/models/face_detection_yunet_2023mar.onnx o opencv è troppo vecchio"),
         Check("numpy e pillow", _has_module("numpy") and _has_module("PIL"), hint=RUN_SETUP),
+        Check("effetti sonori nostri (sintetizzati dal motore)", _sounds_made(),
+              hint="numpy manca o la cartella assets/sfx non è scrivibile"),
+        Check("font Anton (cartelli di salto temporale)", ANTON.is_file(), hint="manca assets/fonts/Anton-Regular.ttf"),
     ]
     checks += [Check(name, _font_ok(pattern), hint=RUN_SETUP) for name, pattern in FONTS.items()]
     checks.append(Check("blender (bpy, facoltativo: solo per la Fase 3)", _has_module("bpy"), required=False,

@@ -116,7 +116,7 @@ def test_a_forced_language_shortlist_is_reused_by_a_render_without_language(tmp_
 def test_render_warns_about_recipe_fields_it_does_not_use_yet(tmp_path):
     make_video(tmp_path / "sorgente.mp4", secs=3.0, silent=True)
     (tmp_path / "r.json").write_text(json.dumps({"id": "c1", "source": "sorgente.mp4", "rights": "proprio",
-                                                 "segments": [[0.0, 2.0]], "notes": [], "ask": {}}))
+                                                 "segments": [[0.0, 2.0]], "variants": [], "music": "x"}))
     r = run("render", "r.json", cwd=tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert '"ask"' in r.stdout and '"notes"' in r.stdout
+    assert '"variants"' in r.stdout and '"music"' in r.stdout

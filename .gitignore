@@ -18,3 +18,4 @@ __pycache__/
 # segreti
 .env
 *.key
+*.part
