@@ -13,7 +13,7 @@ from content_engine.captions import (ad_event, caption_events, clean_words, cue_
                                      write_ass)
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
-from content_engine.layouts import Graph, decorate, find_webcam, game_picture, places, talk_picture
+from content_engine.layouts import Graph, decorate, find_webcam, game_panel, game_picture, places, talk_picture
 from content_engine.overlays import parse_words
 from content_engine.recipe import GAME_LAYOUTS
 from content_engine.media import frame_size, streams
@@ -387,4 +387,8 @@ def render(recipe, margin=DEFAULT_MARGIN):
     finally:
         master.unlink(missing_ok=True)
         mix.unlink(missing_ok=True)
+    # for the Cancello: where the game panel is and when the payoffs land
+    (work_dir / "clip.json").write_text(json.dumps({
+        "id": recipe.id, "layout": recipe.layout, "panel": game_panel(recipe), "duration": round(duration, 3),
+        "payoffs": [round(p, 3) for p in payoffs]}), encoding="utf-8")
     return Rendered(clip=clip, notices=notices)

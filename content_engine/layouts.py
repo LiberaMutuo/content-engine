@@ -25,14 +25,21 @@ class Places:
     logo_right: bool = False
 
 
+SEAMS = {"split": 1010, "facefirst": 820}     # where the game panel meets the webcam, by default
+
+
+def seam(recipe):
+    return recipe.seam or SEAMS[recipe.layout]
+
+
 def places(recipe):
     r = recipe
     if r.layout == "split":
-        seam = r.seam or 1010
-        p = Places(hook_y=seam, cap_y=min(seam + 420, 1800), cue_y=seam, note_y=490, logo_y=176, ad_y=330)
+        y = seam(r)
+        p = Places(hook_y=y, cap_y=min(y + 420, 1800), cue_y=y, note_y=490, logo_y=176, ad_y=330)
     elif r.layout == "facefirst":
-        seam = r.seam or 820
-        p = Places(hook_y=seam, cap_y=min(seam + 570, 1800), cue_y=seam, note_y=min(seam + 360, 1700), logo_y=None,
+        y = seam(r)
+        p = Places(hook_y=y, cap_y=min(y + 570, 1800), cue_y=y, note_y=min(y + 360, 1700), logo_y=None,
                    ad_y=330)
     elif r.layout == "letter":
         p = Places(hook_y=380, cap_y=r.letter_y + r.letter_h - 170, cue_y=r.letter_y + r.letter_h // 2, note_y=1180,
@@ -48,6 +55,19 @@ def places(recipe):
     if r.logo:
         p.logo_w, p.logo_y = r.logo.get("w", p.logo_w), r.logo.get("y", p.logo_y)
     return p
+
+
+def game_panel(recipe):
+    """Where the game picture is on the Clip, (x0, y0, x1, y1): the part the Cancello watches. The whole frame for
+    `full` and for the talk layouts."""
+    r = recipe
+    if r.layout == "split":
+        return [0, 0, W, seam(r)]
+    if r.layout == "facefirst":
+        return [0, seam(r), W, H]
+    if r.layout == "letter":
+        return [0, r.letter_y, W, r.letter_y + r.letter_h]
+    return [0, 0, W, H]
 
 
 def fit_box(x, y, w, h, aspect, src_w, src_h):
@@ -168,15 +188,15 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
         g.add(f"[{base}][{plate}]overlay={x - border}:{y - border}[{framed}];[{framed}][{shaped}]overlay={x}:{y}[{out}]")
 
     if r.layout in ("split", "facefirst"):
-        seam = r.seam or (1010 if r.layout == "split" else 820)
-        game_h = seam if r.layout == "split" else H - seam
+        y = seam(r)
+        game_h = y if r.layout == "split" else H - y
         face_h = H - game_h
         g.add("[joined]split=2[gs][fs]")
         g.add(panel("gs", "gp", crop_box(src_w, src_h, W / game_h, r.zoom, r.game_cx), W, game_h, zoom_game, shake,
                     enhance="clean" if clean else None, extra=r.game_eq))
         g.add(panel("fs", "fp", face_box(W / face_h), W, face_h, zoom_face, None, enhance="clean_face" if clean else "hq"))
         order = "[gp][fp]" if r.layout == "split" else "[fp][gp]"
-        g.add(f"{order}vstack,drawbox=x=0:y={seam - 3}:w={W}:h=6:color=black:t=fill[base]")
+        g.add(f"{order}vstack,drawbox=x=0:y={y - 3}:w={W}:h=6:color=black:t=fill[base]")
     elif r.layout == "letter":
         top, gh = r.letter_y, r.letter_h
         inset = r.pip is not None

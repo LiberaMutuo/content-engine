@@ -47,6 +47,25 @@ def shortlist_command(args):
     return 0
 
 
+def gate_command(args):
+    from content_engine.errors import EngineError
+    from content_engine.gate import LOOK, gate
+    try:
+        limits = {k: v for k, v in (("min_secs", args.min_secs), ("max_secs", args.max_secs)) if v is not None}
+        result = gate(args.clip, **limits)
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    for c in result.checks:
+        print(f"{c.name}: {'ok' if c.ok else 'NO'} · {c.detail}")
+    print(f"esito: {'ok' if result.ok else 'scartata'}")
+    for reason in result.reasons:
+        print(f"  - {reason}")
+    print(f"foglio di revisione: {result.sheet}")
+    print(LOOK)
+    return 0 if result.ok else 2
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m content_engine",
                                  description="Strumenti di creazione contenuti di Bogdan.")
@@ -67,6 +86,11 @@ def main(argv=None):
                    help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
     p.set_defaults(run=shortlist_command)
+    p = sub.add_parser("gate", help="il Cancello: controlla una clip montata e scrive il Foglio di revisione")
+    p.add_argument("clip", help="la clip, out/<id>/<id>.mp4")
+    p.add_argument("--min", dest="min_secs", type=float, help="durata minima in secondi (default 7)")
+    p.add_argument("--max", dest="max_secs", type=float, help="durata massima in secondi (default 60)")
+    p.set_defaults(run=gate_command)
     args = ap.parse_args(argv)
     return args.run(args)
 
