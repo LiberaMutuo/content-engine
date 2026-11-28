@@ -61,6 +61,22 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 - Ogni campo è controllato all'apertura della Ricetta, con un messaggio in italiano.
 - I campi che il motore non conosce compaiono come avviso (`campo della ricetta non usato`). Tra questi ci sono i campi solo dello Studio: `variants`, `hooks`, `words`, `campaign`, `overlay`.
 
+## Esempio
+`brett_12_carroof` dello Studio (22/11), adattata. La sezione `src/` partiva da 3880 s della live 2936461433, quindi a ogni tempo di `segments` e `beats` si aggiunge 3880:
+
+```json
+{"id": "brett_12_carroof", "source": "https://www.twitch.tv/videos/2936461433", "rights": "campagna",
+ "language": "en",
+ "segments": [[3902.7, 3904.1], [3895.55, 3897.5], [3899.6, 3904.8], [3914.1, 3915.8], [3922.45, 3923.35]],
+ "hook": "SHE SAID PUT THE CAR ON THE *ROOF* 💀", "layout": "split", "face": [0.0, 0.056, 0.15, 0.224],
+ "game_cx": 0.587, "logo": {"file": "brett_overlay.png", "w": 380, "y": 176}, "captions": "boxed", "cap_y": 1250,
+ "sfx": "meme", "fx": ["punch"], "beats": {"punch": [[3896.0, 3896.9], [3922.6, 3923.3]], "payoff": [3903.4]},
+ "notes": [{"from": 3.4, "to": 6.9, "text": "he's on the excavator,\nshe's giving the orders", "y": 540}],
+ "ad": true}
+```
+
+Montata dal motore e da una copia dello Studio, la clip ha lo stesso aspetto: 11,2 s a 60 fps, stessi pannelli, hook, logo, riga AD, nota e sottotitoli. Le uniche differenze stanno nel modo di dividere qualche riga di sottotitoli, perché il motore non mette in una stessa riga parole che stanno ai due lati di un taglio. Il confronto è nel ticket 07.
+
 ## Conseguenze
 - Una ricetta dello Studio si adatta così:
   - si scelgono la variante e il suo hook;
