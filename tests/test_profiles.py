@@ -207,6 +207,8 @@ def test_a_profile_can_write_names_its_own_way(tmp_path):
     ({"colors": {"highlight": "#000080"}}, "evidenza"),
     ({"min_secs": 61, "max_secs": None}, "durate"),
     ({"max_secs": 5, "min_secs": None}, "durate"),
+    ({"slots": ["25:00"]}, "\"slots\""),
+    ({"slots": []}, "\"slots\""),
 ])
 def test_a_wrong_profile_stops_with_a_clear_message(tmp_path, change, message):
     recipe_dir = make_project(tmp_path, {"uno": {**ONE, **change}})
@@ -268,5 +270,6 @@ def run_profile(*args, cwd):
 def test_the_command_checks_a_profile(tmp_path):
     ok = run_profile("esempio", cwd=tmp_path)
     assert ok.returncode == 0 and "esempio" in ok.stdout and "a pagamento: no" in ok.stdout
+    assert "orari: 17:30 · 20:00 · 01:00" in ok.stdout
     missing = run_profile("nessuno", cwd=tmp_path)
     assert missing.returncode == 1 and "nessuno" in missing.stderr and "Traceback" not in missing.stderr
