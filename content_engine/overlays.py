@@ -45,18 +45,26 @@ def emoji_image(ch, height):
     return im.resize((max(1, round(im.width * height / im.height)), height), Image.LANCZOS)
 
 
+def breaks(text):
+    """Line breaks as one character: a real one, a typed \\n or the subtitles' \\N."""
+    return text.replace("\r\n", "\n").replace("\\N", "\n").replace("\\n", "\n")
+
+
 def parse_words(text, upper):
-    """'he *crashed* twice 💀' -> [(word, accent)]; *word* marks the accent colour; a real line break stays
-    as its own token."""
+    """'he *crashed*💀 twice' -> [(word, accent)]; *word* marks the accent colour (an emoji or punctuation after
+    it does not matter); a line break stays as its own token; a lone asterisk is dropped."""
     out = []
-    for line_no, line in enumerate(text.replace("\\n", "\n").replace("\\N", "\n").split("\n")):
+    for line_no, line in enumerate(breaks(text).split("\n")):
         if line_no:
             out.append(("\n", False))
-        for raw in line.replace("️", "").replace("‍", "").split():
-            acc = raw.startswith("*") and raw.rstrip("!?.,'").endswith("*")
+        for raw in line.replace("\ufe0f", "").replace("\u200d", "").split():
+            bare = "".join(c for c in raw if not is_emoji(c)).rstrip("!?.,'")
+            acc = len(bare) > 2 and bare.startswith("*") and bare.endswith("*")
             word = raw.replace("*", "")
-            out.append((word.upper() if upper else word, acc))
+            if word:
+                out.append((word.upper() if upper else word, acc))
     return out
+
 
 
 def _runs(word):
@@ -101,7 +109,7 @@ def _wrap(text, f, size, max_w, upper):
 def layout_text(text, f, size, max_w, upper=False):
     """Greedy wrap, then the narrowest width with the same number of lines, so the lines come out even."""
     lines = _wrap(text, f, size, max_w, upper)
-    if len(lines) > 1 and "\n" not in text.replace("\\n", "\n").replace("\\N", "\n"):
+    if len(lines) > 1 and "\n" not in breaks(text):
         lo, hi = max(lw for _, lw in lines) / len(lines), max_w
         while hi - lo > 4:
             mid = (lo + hi) / 2
@@ -172,11 +180,9 @@ def avatar(channel, size):
     return im
 
 
-def hook_card(path, text, channel, upper=False, dark=False, width=984, pad=32, radius=30):
+def hook_card(path, text, channel, upper=False, width=984, pad=32, radius=30):
     """A post-like card: the channel's picture, name and handle, then the hook. Returns its size."""
-    bg = DARK if dark else (255, 255, 255)
-    fg, grey = ((245, 245, 247), (150, 150, 158)) if dark else ((15, 15, 18), (105, 105, 112))
-    accent = LIME if dark else RED
+    bg, fg, grey, accent = (255, 255, 255), DARK, (105, 105, 112), RED
     size, av = 54, 84
     f = font("ExtraBold", size)
     lines = layout_text(text, f, size, width - 2 * pad, upper=upper)
@@ -217,8 +223,9 @@ def rounded_mask(path, w, h, r):
     return path
 
 
-def rounded_plate(path, w, h, r, color=(255, 255, 255)):
+def rounded_plate(path, w, h, r):
+    """The white border behind the webcam inset."""
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(im).rounded_rectangle((0, 0, w - 1, h - 1), r, fill=color + (255,))
+    ImageDraw.Draw(im).rounded_rectangle((0, 0, w - 1, h - 1), r, fill=(255, 255, 255, 255))
     im.save(path)
     return path

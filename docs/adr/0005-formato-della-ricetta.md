@@ -24,35 +24,35 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 |---|---|---|
 | `hook` | testo | In alto da 0 s fino alla Domanda o alla CTA. Massimo 8 parole, una `*parola*` d'accento, emoji ammesse, `\n` va a capo. |
 | `hook_style` | `box` (default), `card`, `kinetic` | `box`: riquadro bianco. `card`: scheda con avatar e nome del canale (`channel`). `kinetic`: parole che entrano una per una e poi si rimpiccioliscono in alto a sinistra. |
-| `hook_upper` | `true` | `false` per una frase normale (formato "storia"). |
+| `hook_upper` | `true` (`card`: `false`) | Tutto maiuscolo oppure frase normale (formato "storia"). La `card` è una frase normale, come nello Studio. |
 | `hook_y` | px | Centro del box o della scheda. Di default dipende dal layout. |
 | `captions` | `pop` (default), `karaoke`, `clean`, `boxed` | Stile dei sottotitoli parola per parola. |
 | `cap_y` | px | Altezza dei sottotitoli. |
-| `layout` | `center` (default), `auto`, `stack`, `split`, `letter`, `full` | Parlato: `center`, `auto`, `stack` (ADR del ticket 04). Gioco + webcam: `split` (gioco sopra, webcam sotto), `letter` (pannello gioco su fondo scuro, webcam facoltativa in un riquadro), `full` (gioco a tutto schermo con la webcam in un riquadro). `reframe` resta come vecchio nome di `layout`. |
-| `face` | `[x, y, l, a]` in frazioni del fotogramma | Il riquadro della webcam. Se manca, lo trova YuNet e il render lo scrive nelle righe `layout:`. |
-| `game_cx`, `zoom`, `game_eq` | `0.5`, `1.0`, nessuno | Centro orizzontale e ingrandimento del pannello gioco (al massimo ~1,1 sulle live a basso bitrate); filtro `eq` per le scene buie. |
+| `layout` | `center` (default), `auto`, `stack`, `split`, `facefirst`, `letter`, `full` | Parlato: `center`, `auto`, `stack` (ticket 04). Gioco + webcam: `split` (gioco sopra, webcam sotto), `facefirst` (webcam sopra, gioco sotto), `letter` (pannello gioco su fondo scuro, webcam facoltativa in un riquadro), `full` (gioco a tutto schermo con la webcam in un riquadro). `reframe` resta come vecchio nome di `layout`. |
+| `face` | `[x, y, l, a]` in frazioni del fotogramma | Il riquadro della webcam. Se manca, lo trova YuNet e il render lo scrive nelle righe `layout:`. In `letter` senza `pip` non serve. |
+| `game_cx`, `zoom`, `game_eq` | `0.5`, `1.0`, nessuno | Centro orizzontale e ingrandimento del pannello gioco (al massimo ~1,1 sulle live a basso bitrate). Per le scene buie si può aggiungere solo un filtro `eq=...`. |
 | `enhance` | `clean` | Deblock + denoise per le live a basso bitrate. |
-| `seam` | `1010` | Altezza del pannello gioco in `split`. |
+| `seam` | `1010` (`facefirst`: `820`) | Dove si incontrano i due pannelli. |
 | `letter_y`, `letter_h`, `pip` | `650`, `940`, nessuno | Pannello di `letter` e riquadro webcam `{"size", "x", "y"}`. In `full` il riquadro c'è sempre. |
 | `fps` | 30 o 60 | Di default 60 per i layout di gioco con sorgente a 50 fps o più, altrimenti 30. |
-| `logo` | `{"file", "w", "y"}` | Logo della campagna (`file` relativo alla Ricetta). |
+| `logo` | `{"file", "w", "y"}` | Logo della campagna (`file` relativo alla Ricetta). Largo 560 come nello Studio (`full`: 360, a destra). In `facefirst` va sotto l'hook. |
 | `beats` | `{"punch": [[a, b]], "payoff": [t]}` | Punch-in sulle reazioni, istanti del payoff. |
-| `fx` | `punch`, `shake`, `flash`, `drift` | Effetti visivi sui beats. |
+| `fx` | `punch`, `shake`, `flash`, `drift` | Effetti visivi sui beats. `drift` stringe piano il quadro (6% su tutta la clip). Un punch che attraversa un taglio ha un solo suono. |
 | `sfx` | `none` (default), `light`, `meme`, `cinematic` | Pacchetti di effetti sonori **nostri**, sintetizzati dal motore. |
 | `notes` | `[{"from", "to", "text", "y"}]` | Racconto nostro, in minuscolo. `\n` va a capo. |
 | `ask` | `{"text", "secs"}` | Domanda finale a schermo prima della CTA (1,6 s di default). |
-| `cta`, `cta_secs` | testo, `2.5` | Invito finale (facoltativo). |
-| `cards` | `[{"at", "dur", "text", "sub"}]` | Cartelli di salto temporale ("2 MINUTES LATER..."). |
+| `cta`, `cta_secs` | testo, `3.0` | Invito finale (facoltativo). |
+| `cards` | `[{"at", "dur", "text", "sub", "y"}]` | Cartelli di salto temporale ("2 MINUTES LATER..."), di almeno 0,3 s. Hanno sempre il loro whoosh, come nello Studio. |
 | `fixes` | `{"PAROLA": "SOSTITUTO" o "_"}` | Correzioni dei sottotitoli, censure. `_` toglie la parola. |
-| `ad` | `false` | `true` mette "AD · PAID PARTNERSHIP" nei primi 3 secondi (`ad_y` per spostarla). |
+| `ad` | `false` | `true` mette "AD · PAID PARTNERSHIP" nei primi 3 secondi (`ad_y` per spostarla). In `full` la riga sale a 170 perché a 330 c'è l'hook (lo Studio lì non disegnava l'hook). |
 | `channel` | `{"name", "handle", "avatar"}` | Per lo stile `card`. Con il ticket 09 arriverà dal Profilo. |
 | `voice_focus`, `game_bed` | `true`, `0.4` | Voce in primo piano e volume del resto dell'audio sotto la voce. |
 | `language`, `transcript` | | Come prima. |
 
 **Audio:**
 - La voce passa dal modello `speech.rnnn`, poi da equalizzazione e compressione. Il resto dell'audio della live resta sotto, al volume di `game_bed`.
-- Gli effetti sonori vanno su un bus che si abbassa quando c'è voce (sidechain).
-- Il whoosh suona più basso degli altri effetti.
+- Gli effetti sonori vanno su un bus che si abbassa quando c'è voce (sidechain). Il bus ascolta solo la voce, isolata dallo stesso modello, quindi un gioco rumoroso non copre il payoff.
+- Il whoosh è più basso di ogni altro effetto del suo pacchetto anche come volume percepito: il massimo del loudness momentaneo (K-weighted, 400 ms), non solo il picco. Volumi: `light` whoosh 0,30; `meme` pop 1,0, whoosh 0,30, boom 0,85, ding 0,45; `cinematic` whoosh 0,22, riser 0,5, boom 0,75; whoosh dei cartelli 0,30. Rispetto allo Studio il whoosh è più basso (0,38 e 0,25) e il pop più alto (0,6): il pop è un clic cortissimo, che a parità di picco si sente meno del rumore.
 - Durante un cartello l'audio della live si abbassa.
 - Alla fine tutto va a -14 LUFS, come già oggi.
 - Nessuna musica: il suono si aggiunge dall'app.
@@ -60,6 +60,13 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 **Validazione:**
 - Ogni campo è controllato all'apertura della Ricetta, con un messaggio in italiano.
 - I campi che il motore non conosce compaiono come avviso (`campo della ricetta non usato`). Tra questi ci sono i campi solo dello Studio: `variants`, `hooks`, `words`, `campaign`, `overlay`.
+- Un `null` vale come il default solo nei campi che di default sono vuoti. Negli altri campi è un errore.
+- Le scelte che violano le regole di montaggio non fermano il render, ma diventano avvisi:
+  - hook oltre 8 parole o con più di un accento;
+  - parlato dentro un segmento accelerato;
+  - payoff sopra una parola;
+  - beat fuori dai segmenti;
+  - `ad` senza diritti `campagna`.
 
 ## Esempio
 `brett_12_carroof` dello Studio (22/11), adattata. La sezione `src/` partiva da 3880 s della live 2936461433, quindi a ogni tempo di `segments` e `beats` si aggiunge 3880:
@@ -83,4 +90,10 @@ Montata dal motore e da una copia dello Studio, la clip ha lo stesso aspetto: 11
   - si spostano i tempi dei `segments` e dei `beats` dal file `src/` alla live, aggiungendo l'inizio della sezione;
   - `overlay`, `overlay_w` e `overlay_y` diventano `logo`, e `campaign.paid` diventa `ad`.
 - I valori di default dei layout sono quelli dello Studio. Le posizioni (`hook_y`, `cap_y`, il `y` delle note) restano numeri in pixel su 1080×1920, come nello Studio.
-- Le varianti multiple, la musica, il master 4K e il mosaico di confronto dello Studio restano fuori.
+- Restano fuori:
+  - le varianti multiple;
+  - la musica;
+  - il master 4K;
+  - il mosaico di confronto;
+  - il layout `card` dello Studio (la scheda a tutta pagina), sostituito dall'hook `card` sopra qualunque layout.
+- Il pacchetto `meme` dello Studio poteva pescare suoni del corso (di terzi); il motore usa solo i suoi cinque suoni sintetizzati. Sono identici a ogni esecuzione con la stessa versione di NumPy: se un giorno cambiano, basta alzare `sfx.VERSION`.

@@ -5,11 +5,18 @@ clean_words, emphasize)."""
 import re
 
 from content_engine.geometry import CLIP_H as H, CLIP_W as W
-from content_engine.overlays import is_emoji, parse_words
+from content_engine import overlays
+from content_engine.overlays import breaks, is_emoji, parse_words
 from content_engine.timeline import Timeline
 
 CAPTION_Y = 1300
-LIME, RED = "&H2EFFC8&", "&H3228E6&"            # ASS colours are &HBBGGRR&
+def ass_colour(rgb):
+    """An RGB colour as ASS writes it: &HBBGGRR&."""
+    r, g, b = rgb
+    return f"&H{b:02X}{g:02X}{r:02X}&"
+
+
+LIME, RED = ass_colour(overlays.LIME), ass_colour(overlays.RED)
 CAPTION_STYLES = ("pop", "karaoke", "clean", "boxed")
 STYLE_NAMES = {"pop": "Pop", "karaoke": "Kara", "clean": "Clean", "boxed": "Boxed"}
 HEADER = [
@@ -30,8 +37,9 @@ HEADER = [
 ]
 PROFANITY = {"SHIT": "SH*T", "FUCK": "F*CK", "FUCKING": "F*CKING", "ASS": "A**", "BITCH": "B*TCH", "DAMN": "D*MN",
              "CAZZO": "C*ZZO", "MERDA": "M*RDA", "STRONZO": "STR*NZO", "VAFFANCULO": "VAFF*NCULO"}
-NOT_EMPHASIZED = {"THE", "AND", "THAT", "THIS", "WITH", "WHAT", "JUST", "LIKE", "HAVE", "YOU'RE", "THEY", "THERE",
-                  "WHERE", "CHE", "PER", "UNA", "NON", "CON", "SONO", "QUESTO", "QUESTA", "ANCHE", "PERCHÉ"}
+NOT_EMPHASIZED = {"THE", "AND", "THAT", "THIS", "WITH", "WHAT", "JUST", "LIKE", "HAVE", "YOURE", "THEY", "THERE",
+                  "THEYRE", "WHERE", "CHE", "PER", "UNA", "NON", "CON", "SONO", "QUESTO", "QUESTA", "ANCHE",
+                  "PERCHÉ"}      # without apostrophes: the score compares words without them
 CHUNKING = {"pop": (3, 18), "karaoke": (4, 22), "clean": (2, 14), "boxed": (5, 26)}   # words, characters
 
 
@@ -40,10 +48,16 @@ def clip_words(words, segments, min_inside=0.5):
     return Timeline(segments).words(words, min_inside)
 
 
+def _key(word):
+    """A word as fixes and the swear list know it: letters, digits, apostrophes and asterisks, upper case."""
+    return re.sub(r"[^\w'*]", "", word).upper()
+
+
 def clean_words(words, fixes):
     """Join split contractions ("y" + "'all"), apply the Ricetta's `fixes` (a word -> its replacement, "_" to
-    drop it) and hide swear words. Fixes win over the swear list, so a word can be kept as it is."""
-    fixes = {k.upper(): v for k, v in fixes.items()}
+    drop it; punctuation in a key does not matter) and hide swear words, also inside a contraction ("fuck'em").
+    Punctuation around a word stays where it was. Fixes win over the swear list, so a word can be kept as it is."""
+    fixes = {_key(k): v for k, v in fixes.items()}
     merged = []
     for s, e, tok in words:
         if tok.startswith("'") and merged:
@@ -53,14 +67,17 @@ def clean_words(words, fixes):
             merged.append([s, e, tok])
     out = []
     for s, e, tok in merged:
-        core = re.sub(r"[^\w'*]", "", tok).upper()
-        punct = re.sub(r"[\w'*]", "", tok)
-        if core in fixes:
-            if fixes[core] == "_":
+        before, core, after = re.match(r"^([^\w*']*)(.*?)([^\w*']*)$", tok).groups()
+        key = _key(core)
+        if key in fixes:
+            if fixes[key] == "_":
                 continue
-            tok = fixes[core] + punct
-        elif core in PROFANITY:
-            tok = PROFANITY[core] + punct
+            tok = before + fixes[key] + after
+        else:
+            parts = core.split("'")
+            hidden = [PROFANITY.get(part.upper(), part) for part in parts]
+            if hidden != parts:
+                tok = before + "'".join(hidden).upper() + after
         out.append([s, e, tok])
     return out
 
@@ -95,7 +112,7 @@ def chunks(words, cuts=(), max_words=3, max_len=18, max_gap=0.6, upper=True):
 def escape(text):
     """Text safe for an ASS event: braces would open override tags, a lone backslash an escape.
     Real line breaks and the ASS break \\N are kept as \\N."""
-    text = text.replace("\r\n", "\n").replace("\\N", "\n").replace("\\n", "\n")
+    text = breaks(text)
     text = text.replace("\\", "").replace("{", "(").replace("}", ")")
     return text.replace("\n", "\\N")
 
@@ -150,7 +167,8 @@ def caption_events(style, words, cap_y, until, cuts=()):
 def kinetic_events(text, until, x0=64, y0=330, x1=48, y1=176, hold=2.8, shrink=0.5):
     """The kinetic hook: words land one by one in a big stack, then the stack shrinks into the top-left corner.
     Emoji are left out (the subtitles renderer cannot draw them)."""
-    words = [(w, a) for w, a in parse_words(text, True) if w != "\n" and not any(is_emoji(c) for c in w)]
+    words = [("".join(c for c in w if not is_emoji(c)), a) for w, a in parse_words(text, True) if w != "\n"]
+    words = [(w, a) for w, a in words if w]
     if not words:
         return []
     if not any(a for _, a in words):

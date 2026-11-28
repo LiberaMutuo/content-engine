@@ -247,6 +247,52 @@ def _source_fps(path):
         return 30.0
 
 
+def beats_on_clip(timeline, beats, punch):
+    """The Ricetta's beats (Sorgente seconds) on the Clip: punch-in stretches (split at cuts), punch sound cues
+    (one where each beat starts, not again after a cut), payoff instants, and the beats the Clip never shows."""
+    zooms, cues, payoffs, missed = [], [], [], []
+    for a, b in beats["punch"]:
+        ranges = timeline.span_to_clip(a, b)
+        if not ranges:
+            missed.append(a)
+            continue
+        starts = timeline.to_clip(a)
+        zooms += ranges
+        cues += [r for r in ranges if any(abs(r[0] - t) < 1e-6 for t in starts)] or ranges[:1]
+    for p in beats["payoff"]:
+        at = timeline.to_clip(p)
+        payoffs += at
+        if not at:
+            missed.append(p)
+    if not punch:
+        zooms, cues = [], []
+    return sorted(zooms), sorted(cues), sorted(payoffs), sorted(missed)
+
+
+def _advice(recipe, words, timeline, payoffs, missed):
+    """Choices that break the editing rules without breaking the Clip: said, not refused."""
+    out = []
+    hook_words = [w for w in recipe.hook.replace("*", " ").split() if any(c.isalnum() for c in w)]
+    if len(hook_words) > 8:
+        out.append(f"hook di {len(hook_words)} parole: le regole dicono al massimo 8 parole")
+    if recipe.hook.count("*") > 2:
+        out.append("hook con più di una parola d'accento: ne va una sola tra *asterischi*")
+    for p in timeline.pieces:
+        if p.speed != 1.0 and any(p.at <= w[0] < p.at + p.length for w in words):
+            out.append(f"segmento accelerato [{p.start}, {p.end}, {p.speed:g}] con parlato dentro: la voce accelerata "
+                       "suona falsa, accelera solo i tratti senza frasi importanti")
+    for t in payoffs:
+        word = next((w for w in words if w[0] <= t < w[1]), None)
+        if word:
+            out.append(f"payoff a {t:.2f} s della clip sopra la parola \"{word[2]}\": il payoff va su un momento "
+                       "visivo, mai sopra una frase importante")
+    for t in missed:
+        out.append(f"beat a {t} s del sorgente fuori dai segmenti: nessun effetto")
+    if recipe.ad and recipe.rights != "campagna":
+        out.append(f"\"ad\" con diritti \"{recipe.rights}\": la riga AD va solo nelle clip delle campagne a pagamento")
+    return out
+
+
 def _subtitles(recipe, words, timeline, place, ends, notices):
     """The ASS events: captions (none under a time-skip card or the final question), the kinetic hook, Note,
     final question, CTA and the paid-partnership line."""
@@ -304,9 +350,8 @@ def render(recipe, margin=DEFAULT_MARGIN):
         fps = FPS
     place = places(recipe)
     duration = timeline.duration
-    punches = sorted(r for a, b in recipe.beats["punch"] for r in timeline.span_to_clip(a, b)) \
-        if "punch" in recipe.fx else []
-    payoffs = sorted(t for p in recipe.beats["payoff"] for t in timeline.to_clip(p))
+    punches, cues, payoffs, missed = beats_on_clip(timeline, recipe.beats, "punch" in recipe.fx)
+    notices += _advice(recipe, words, timeline, payoffs, missed)
     cta_at = duration - recipe.cta_secs if recipe.cta else None
     hide_at = cta_at if cta_at is not None else duration
     ask_at = hide_at - recipe.ask["secs"] if recipe.ask else None
@@ -315,27 +360,27 @@ def render(recipe, margin=DEFAULT_MARGIN):
     if hide_at <= 0:
         raise RecipeError(f"la clip dura {duration:.1f} s: troppo poco per la domanda finale e la CTA")
 
-    has_audio = s.audio is not None
-    sounds = (sfx.pack_events(recipe.sfx, punches, payoffs, ask_at if ask_at is not None else cta_at)
-              + sfx.card_sounds(recipe.cards)) if has_audio else []
-    mix = audio.mix(inputs, timeline, work_dir / "mix.wav", sounds, recipe.cards, recipe.voice_focus,
-                    recipe.game_bed, has_audio=has_audio)
-    ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
-    write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices))
-
     g = Graph(first_input=len(inputs), fps=fps, duration=duration, work=work_dir)
     if game:
         src_w, src_h = frame_size(inputs[0][0])
-        face = recipe.face or find_webcam(inputs, src_w, src_h, notices)
+        face = recipe.face or (find_webcam(inputs, src_w, src_h, notices) if recipe.needs_webcam else None)
         game_picture(g, recipe, src_w, src_h, face, punches, payoffs)
     else:
         frame = _talk_frame(recipe, inputs, timeline, Path("work") / recipe.id / "reframe.cmd", notices)
         talk_picture(g, recipe, frame, punches, payoffs)
+    ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
+    write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices))
     decorate(g, recipe, place, hide_at, payoffs, ass_name)
-    master = work_dir / "master.mov"
-    _run(_master_command(inputs, timeline, g, mix, master), "montare la clip", cwd=out_dir)
+
+    has_audio = s.audio is not None
+    sounds = (sfx.pack_events(recipe.sfx, cues, payoffs, ask_at if ask_at is not None else cta_at)
+              + sfx.card_sounds(recipe.cards)) if has_audio else []
+    mix, master = work_dir / "mix.wav", work_dir / "master.mov"
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
+        audio.mix(inputs, timeline, mix, sounds, recipe.cards, recipe.voice_focus, recipe.game_bed,
+                  has_audio=has_audio)
+        _run(_master_command(inputs, timeline, g, mix, master), "montare la clip", cwd=out_dir)
         if level(master, clip) is None and has_audio:
             notices.append("l'audio del sorgente è muto: la clip esce senza suono")
     finally:

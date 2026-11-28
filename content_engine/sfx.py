@@ -13,14 +13,17 @@ import numpy as np
 SR = 48000
 VERSION = 1                    # bump when a sound changes: the files are rebuilt
 FOLDER = Path(__file__).resolve().parents[1] / "assets" / "sfx"
-LEVELS = {"whoosh": 0.30, "pop": 0.60, "boom": 0.85, "ding": 0.45, "riser": 0.50}   # the whoosh stays under
-PACKS = {                       # slot -> sound
+# slot -> (sound, volume). The Studio's packs, with the whoosh lower than every other sound of its pack in
+# perceived loudness (its loudest 400 ms, K-weighted), not only in peak: noise sounds louder than a tone at the
+# same peak, so the short pop goes up to full volume and the whoosh down from the Studio's 0.38 and 0.25.
+PACKS = {
     "none": {},
-    "light": {"punch": "whoosh"},
-    "meme": {"hook": "pop", "punch": "whoosh", "payoff": "boom", "cta": "ding"},
-    "cinematic": {"punch": "whoosh", "riser": "riser", "payoff": "boom"},
+    "light": {"punch": ("whoosh", 0.30)},
+    "meme": {"hook": ("pop", 1.0), "punch": ("whoosh", 0.30), "payoff": ("boom", 0.85), "cta": ("ding", 0.45)},
+    "cinematic": {"punch": ("whoosh", 0.22), "riser": ("riser", 0.50), "payoff": ("boom", 0.75)},
 }
-NAMES = tuple(LEVELS)
+CARD_WHOOSH = 0.30
+NAMES = ("whoosh", "pop", "boom", "ding", "riser")
 
 
 @dataclass(frozen=True)
@@ -150,8 +153,8 @@ def hit(name):
     return _shape(name)[1]
 
 
-def _place(name, target, volume=None):
-    return Sound(name, max(0.0, target - hit(name)), LEVELS[name] if volume is None else volume)
+def _place(name, target, volume):
+    return Sound(name, max(0.0, target - hit(name)), volume)
 
 
 def pack_events(pack, punches, payoffs, end_cue):
@@ -160,14 +163,14 @@ def pack_events(pack, punches, payoffs, end_cue):
     targets = {"hook": [0.05], "punch": [a for a, _ in punches], "payoff": list(payoffs), "riser": list(payoffs),
                "cta": [end_cue] if end_cue is not None else []}
     out = []
-    for slot, name in PACKS[pack].items():
+    for slot, (name, volume) in PACKS[pack].items():
         for t in targets[slot]:
             if slot == "riser" and t - hit(name) < 0:
                 continue
-            out.append(_place(name, t))
+            out.append(_place(name, t, volume))
     return out
 
 
 def card_sounds(cards):
-    """A whoosh on every time-skip card, landing just after the card appears."""
-    return [_place("whoosh", c["at"] + 0.05) for c in cards]
+    """A whoosh on every time-skip card, landing just after the card appears (as in the Studio, whatever the pack)."""
+    return [_place("whoosh", c["at"] + 0.05, CARD_WHOOSH) for c in cards]

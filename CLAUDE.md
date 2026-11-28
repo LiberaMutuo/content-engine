@@ -39,11 +39,11 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
    Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
 3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e guarda la clip prima di consegnarla.
    - `source`: il valore di "Sorgente" in `SHORTLIST.md`: il percorso assoluto del file, oppure il link (YouTube o Twitch).
-   - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato. Nel gameplay, se c'è azione, accelera i tratti di passaggio con un terzo valore `[a, b, 1.4]` (da 1,25 a 1,6, mai sopra una frase importante). Chiudi sulla frase finale forte.
+   - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato. Nel gameplay, se c'è azione, accelera i tratti di passaggio con un terzo valore `[a, b, 1.4]` (di solito da 1,25 a 1,6; il motore accetta da 1,0 a 1,6 e avvisa se dentro c'è parlato). Chiudi sulla frase finale forte.
    - `hook`: massimo 8 parole, una sola `*parola*` d'accento, **vero rispetto alla clip**; meglio se apre una domanda che la clip chiude.
    - `layout`:
      - per podcast e interviste: `center` (il default), `auto` (segue il volto; con due persone taglia su chi parla) oppure `stack` (due persone una sopra l'altra, sinistra sopra). Se il motore avvisa "nessun volto trovato", la clip è al centro;
-     - per il gioco con la webcam: `split` (gioco sopra, webcam sotto), `letter` (pannello gioco su fondo scuro; `pip` per la webcam in un riquadro) oppure `full` (gioco a tutto schermo, webcam in un riquadro). `face` è il riquadro della webcam; se manca, il motore lo cerca e lo scrive nelle righe `layout:`.
+     - per il gioco con la webcam: `split` (gioco sopra, webcam sotto), `facefirst` (webcam sopra, gioco sotto), `letter` (pannello gioco su fondo scuro; `pip` per la webcam in un riquadro) oppure `full` (gioco a tutto schermo, webcam in un riquadro). `face` è il riquadro della webcam; se manca, il motore lo cerca e lo scrive nelle righe `layout:`.
      Guarda sempre i fotogrammi.
    - Stili e testi (formato completo nell'ADR 0005):
      - `hook_style`: `box`, `card` (scheda con il canale: `channel`) oppure `kinetic`;
@@ -69,7 +69,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
 - `segments` in secondi del Sorgente; il primo può essere l'anteprima del momento più forte, preso anche da molto più avanti.
 - `hook`: `\n` va a capo, `*parola*` è l'accento colorato.
 - `language` solo se il rilevamento sbaglia o il motore avvisa "lingua incerta".
-- `layout` (vecchio nome `reframe`): `center` (default), `auto`, `stack`, `split`, `letter`, `full`. I volti si cercano 5 volte al secondo con YuNet (`assets/models/`), su CPU: 20 s di video 720p in meno di 3 s. Nei layout del parlato il volto sta nel terzo superiore; se nel video è troppo in basso il render lo dice (riga `reframe:`). I layout di gioco escono a 60 fps se la live è a 60.
+- `layout` (vecchio nome `reframe`): `center` (default), `auto`, `stack`, `split`, `facefirst`, `letter`, `full`. I volti si cercano 5 volte al secondo con YuNet (`assets/models/`), su CPU: 20 s di video 720p in meno di 3 s. Nei layout del parlato il volto sta nel terzo superiore; se nel video è troppo in basso il render lo dice (riga `reframe:`). I layout di gioco escono a 60 fps se la live è a 60.
 - `transcript` (facoltativo): una Trascrizione già pronta (`{"language", "words": [[inizio, fine, parola], ...]}`), invece di trascrivere.
 - Tutti gli altri campi (stili, testi, effetti, audio) sono nell'ADR 0005. I campi che il motore non conosce compaiono come `campo della ricetta non usato`: leggili, di solito è un nome sbagliato.
 - Velocità di montaggio su CPU (2 core): una clip da 11 s a 60 fps in circa 40 s (preset x264 `medium`; i test usano `ultrafast` con `CONTENT_ENGINE_X264_PRESET`).

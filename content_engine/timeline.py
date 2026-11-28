@@ -49,8 +49,15 @@ class Timeline:
         return [round(p.at, 3) for p in self.pieces[1:]]
 
     def to_clip(self, t):
-        """Every Clip second that shows Sorgente second `t` (none, one, or more when Segmenti repeat)."""
-        return [p.at + (t - p.start) / p.speed for p in self.pieces if p.start <= t < p.end]
+        """Every Clip second that shows Sorgente second `t` (none, one, or more when Segmenti repeat). The last
+        second of a Segmento counts; where two Segmenti follow each other in the Sorgente it is one moment."""
+        out = []
+        for p in self.pieces:
+            if p.start <= t <= p.end:
+                at = p.at + (t - p.start) / p.speed
+                if not any(abs(at - o) < 1e-6 for o in out):
+                    out.append(at)
+        return out
 
     def from_unsped(self, t):
         """A second of the Segmenti joined at normal speed (as face detection reads them) in the Clip."""
@@ -73,12 +80,14 @@ class Timeline:
 
     def words(self, words, min_inside=0.5):
         """Trascrizione words [start, end, text] in Clip seconds. A word enters a Segmento when at least
-        `min_inside` of it falls inside; it is clamped to the Segmento."""
+        `min_inside` of it falls inside (exactly half: the Segmento where it starts); it is clamped to it."""
         out = []
         for p in self.pieces:
             for s, e, text in words:
                 inside, length = min(e, p.end) - max(s, p.start), e - s
-                if (length <= 0 and p.start <= s <= p.end) or (length > 0 and inside >= min_inside * length):
+                half = length > 0 and abs(inside - min_inside * length) < 1e-9
+                if (length <= 0 and p.start <= s <= p.end) or (length > 0 and inside > min_inside * length
+                                                                  and not half) or (half and p.start <= s < p.end):
                     out.append([round(p.at + (max(s, p.start) - p.start) / p.speed, 3),
                                 round(p.at + (min(e, p.end) - p.start) / p.speed, 3), text])
         return out

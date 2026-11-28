@@ -5,8 +5,11 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-SPEECH_MODEL = Path(__file__).resolve().parents[1] / "assets" / "models" / "speech.rnnn"
-ANTON = Path(__file__).resolve().parents[1] / "assets" / "fonts" / "Anton-Regular.ttf"
+# paths written out here on purpose: the doctor must run even when numpy or Pillow, which the modules that use
+# these files need, are missing
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
+SPEECH_MODEL = ASSETS / "models" / "speech.rnnn"
+ANTON = ASSETS / "fonts" / "Anton-Regular.ttf"
 FONTS = {"font Inter": "Inter:black", "font Noto Color Emoji": "Noto Color Emoji"}
 RUN_SETUP = "lancia ./setup.sh"
 REINSTALL_FFMPEG = "questo ffmpeg è incompleto: reinstalla il pacchetto completo (apt install ffmpeg)"

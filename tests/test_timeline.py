@@ -43,3 +43,24 @@ def test_speeds_outside_1_to_1_6_are_refused(segment):
     from content_engine.errors import RecipeError
     with pytest.raises(RecipeError, match="velocità"):
         Timeline([segment])
+
+
+def test_a_word_split_exactly_in_half_by_a_cut_is_shown_once():
+    t = Timeline([[0.0, 5.0], [5.0, 10.0]])
+    assert len(t.words([[4.75, 5.25, "metà"]])) == 1
+
+
+def test_a_beat_on_the_last_second_of_a_segment_still_lands():
+    t = Timeline([[3.0, 14.2]])
+    assert t.to_clip(14.2) == [pytest.approx(11.2)]
+    assert Timeline([[0.0, 5.0], [5.0, 10.0]]).to_clip(5.0) == [pytest.approx(5.0)]     # once, not twice
+
+
+def test_a_punch_across_a_cut_makes_one_sound_and_two_zooms():
+    from content_engine.render import beats_on_clip
+    t = Timeline([[0.0, 2.0], [5.0, 7.0]])
+    beats = {"punch": [[1.5, 5.5]], "payoff": [6.0, 3.0]}
+    zooms, cues, payoffs, missed = beats_on_clip(t, beats, punch=True)
+    assert zooms == [(pytest.approx(1.5), pytest.approx(2.0)), (pytest.approx(2.0), pytest.approx(2.5))]
+    assert cues == [(pytest.approx(1.5), pytest.approx(2.0))] and payoffs == [pytest.approx(3.0)]
+    assert missed == [3.0]

@@ -29,3 +29,33 @@ def test_a_caption_never_mixes_words_from_two_sides_of_a_cut():
     # "boom" closes the 1 s preview; "oggi" opens the story right after the cut at 1.0 s
     words = [[0.6, 0.95, "boom"], [1.0, 1.3, "oggi"], [1.3, 1.6, "vi"]]
     assert [c[2] for c in chunks(words, cuts=[1.0])] == ["BOOM", "OGGI VI"]
+
+
+def test_swear_words_are_hidden_even_glued_to_an_apostrophe_or_punctuation():
+    from content_engine.captions import clean_words
+    words = [[0, 1, "fuck"], [1, 2, "'em"], [2, 3, "-fuck"], [3, 4, "¿shit?"], [4, 5, "damn,"]]
+    assert [w[2] for w in clean_words(words, {})] == ["f*ck'em".upper(), "-F*CK", "¿SH*T?", "D*MN,"]
+
+
+def test_fixes_match_words_whatever_punctuation_their_key_has():
+    from content_engine.captions import clean_words
+    words = [[0, 1, "gta6!"], [1, 2, "uhm,"], [2, 3, "damn"]]
+    fixes = {"GTA6!": "GTA 6", "uhm": "_", "DAMN": "DAMN"}
+    assert [w[2] for w in clean_words(words, fixes)] == ["GTA 6!", "DAMN"]
+
+
+def test_contractions_are_never_the_word_in_colour():
+    from content_engine.captions import emphasize
+    assert emphasize("YOU'RE WRONG") == "YOU'RE {\\c&H2EFFC8&}WRONG{\\c&HFFFFFF&}"
+
+
+def test_an_emoji_glued_to_the_accent_word_keeps_the_accent():
+    from content_engine.overlays import parse_words
+    assert parse_words("he *crashed*💀 twice", True) == [("HE", False), ("CRASHED💀", True), ("TWICE", False)]
+    assert parse_words("a * b", False) == [("a", False), ("b", False)]
+
+
+def test_the_kinetic_hook_keeps_a_word_that_carries_an_emoji():
+    from content_engine.captions import kinetic_events
+    texts = [e[4] for e in kinetic_events("he *crashed*💀 twice", until=3.0)]
+    assert any(t.endswith("CRASHED") and "\\c&H2EFFC8&" in t for t in texts)

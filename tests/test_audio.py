@@ -38,6 +38,35 @@ def silence_then_speech(path):
     return path
 
 
+def noise_then_speech(path):
+    """3 s of loud game-like noise (no voice), then 7 s of speech."""
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "anoisesrc=r=48000:a=0.1:c=pink:d=3,aformat=channel_layouts=stereo",
+                    "-i", str(FIXTURES / "speech_en.opus"), "-filter_complex",
+                    "[1:a]aresample=48000,aformat=channel_layouts=stereo[s];[0:a][s]concat=n=2:v=0:a=1[a]",
+                    "-map", "[a]", "-c:a", "pcm_s16le", str(path)], check=True)
+    return path
+
+
+@pytest.mark.parametrize("voice_focus", [True, False])
+def test_loud_game_noise_does_not_push_the_effects_down_only_the_voice_does(tmp_path, voice_focus):
+    src = noise_then_speech(tmp_path / "src.wav")
+    timeline, inputs = Timeline([[0.0, 10.0]]), [(src, 0.0, 0.0, 10.0)]
+    hits = [sfx.Sound("boom", 1.0, 0.85), sfx.Sound("boom", 5.0, 0.85)]
+    audio.mix(inputs, timeline, tmp_path / "with.wav", sounds=hits, voice_focus=voice_focus)
+    audio.mix(inputs, timeline, tmp_path / "without.wav", voice_focus=voice_focus)
+    effects = decode(tmp_path / "with.wav") - decode(tmp_path / "without.wav")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=10",
+                    "-c:a", "pcm_s16le", str(tmp_path / "quiet.wav")], check=True)
+    audio.mix([(tmp_path / "quiet.wav", 0.0, 0.0, 10.0)], timeline, tmp_path / "alone.wav", sounds=hits,
+              voice_focus=voice_focus)
+    clean = decode(tmp_path / "alone.wav")
+    over_noise = db(window(effects, 1.0, 1.6)) - db(window(clean, 1.0, 1.6))
+    under_voice = db(window(effects, 5.0, 5.6)) - db(window(clean, 5.0, 5.6))
+    assert over_noise > -2.0, over_noise                 # the game's noise is not a voice
+    assert under_voice < -4.0, under_voice
+
+
 def test_effects_go_down_while_someone_talks(tmp_path):
     src = silence_then_speech(tmp_path / "src.wav")
     timeline = Timeline([[0.0, 10.0]])
@@ -50,22 +79,35 @@ def test_effects_go_down_while_someone_talks(tmp_path):
     assert alone - under_voice >= 4.0, (alone, under_voice)
 
 
-def test_the_whoosh_is_quieter_than_every_other_effect(tmp_path):
+def momentary(path):
+    """ffmpeg's momentary loudness (K-weighted, 400 ms) of every audio frame, in LUFS."""
+    import re
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
+                          "ebur128=metadata=1,ametadata=print:key=lavfi.r128.M", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    return [float(m) for m in re.findall(r"lavfi\.r128\.M=(-?[\d.]+)", err)]
+
+
+@pytest.mark.parametrize("pack, punch, others", [
+    ("meme", (1.0, 1.5), {"pop": 0.05, "boom": 3.0, "ding": 5.5}),
+    ("cinematic", (1.0, 1.5), {"riser": 7.5, "boom": 7.5}),
+    ("light", (1.0, 1.5), {}),
+])
+def test_the_whoosh_sounds_quieter_than_every_other_effect_of_its_pack(tmp_path, pack, punch, others):
+    """Measured as people hear it: ffmpeg's momentary loudness, the loudest 400 ms of each sound alone."""
+    def alone(sounds, name):
+        out = tmp_path / f"{name}.wav"
+        audio.mix([(tmp_path / "quiet.wav", 0.0, 0.0, 9.0)], Timeline([[0.0, 9.0]]), out, sounds=sounds,
+                  voice_focus=False)
+        return max(momentary(out))
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=9",
                     "-c:a", "pcm_s16le", str(tmp_path / "quiet.wav")], check=True)
-    sounds = sfx.pack_events("meme", punches=[(1.0, 1.5)], payoffs=[3.0], end_cue=4.5)
-    sounds += sfx.pack_events("cinematic", punches=[], payoffs=[7.5], end_cue=None)
-    assert {s.name for s in sounds} == {"pop", "whoosh", "boom", "ding", "riser"}
-    audio.mix([(tmp_path / "quiet.wav", 0.0, 0.0, 9.0)], Timeline([[0.0, 9.0]]), tmp_path / "fx.wav", sounds=sounds,
-              voice_focus=False)
-    mix = decode(tmp_path / "fx.wav")
-    starts = sorted(s.at for s in sounds)
-    levels = {}
-    for s in sounds:                       # each sound measured alone: up to its end or the next sound
-        end = min([s.at + sfx.length(s.name)] + [t for t in starts if t > s.at + 0.01])
-        levels.setdefault(s.name, []).append(20 * np.log10(np.abs(window(mix, s.at, end)).max() + 1e-9))
-    whoosh = max(levels.pop("whoosh"))
-    assert all(whoosh < min(other) - 1.0 for other in levels.values()), (whoosh, levels)
+    sounds = sfx.pack_events(pack, punches=[punch], payoffs=[others.get("boom", 7.5)], end_cue=others.get("ding"))
+    whoosh = alone([s for s in sounds if s.name == "whoosh"], "whoosh")
+    card = alone(sfx.card_sounds([{"at": 2.0, "dur": 1.0}]), "card")        # the whoosh of a time-skip card
+    for name in {s.name for s in sounds} - {"whoosh"}:
+        other = alone([s for s in sounds if s.name == name], name)
+        assert whoosh < other - 1.0 and card < other - 1.0, name
 
 
 def test_sped_up_segments_shorten_the_sound_too(tmp_path):

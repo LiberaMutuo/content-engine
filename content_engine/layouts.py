@@ -19,22 +19,28 @@ class Places:
     cap_y: int
     cue_y: int            # final question and CTA
     note_y: int
-    logo_y: int
+    logo_y: int | None    # None: under the hook (facefirst)
     ad_y: int
-    logo_w: int = 380
+    logo_w: int = 560
     logo_right: bool = False
 
 
 def places(recipe):
     r = recipe
     if r.layout == "split":
-        p = Places(r.seam, r.seam + 420, r.seam, 490, 176, 330)
+        seam = r.seam or 1010
+        p = Places(hook_y=seam, cap_y=min(seam + 420, 1800), cue_y=seam, note_y=490, logo_y=176, ad_y=330)
+    elif r.layout == "facefirst":
+        seam = r.seam or 820
+        p = Places(hook_y=seam, cap_y=1390, cue_y=seam, note_y=1180, logo_y=None, ad_y=330)
     elif r.layout == "letter":
-        p = Places(380, r.letter_y + r.letter_h - 170, r.letter_y + r.letter_h // 2, 1180, r.letter_y - 160, 170)
-    elif r.layout == "full":
-        p = Places(330, 1000, 760, 1180, 176, 170, logo_w=360, logo_right=True)
+        p = Places(hook_y=380, cap_y=r.letter_y + r.letter_h - 170, cue_y=r.letter_y + r.letter_h // 2, note_y=1180,
+                   logo_y=r.letter_y - 160, ad_y=170)
+    elif r.layout == "full":     # the Studio drew no box hook here: ours sits at 330, so the AD line moves up
+        p = Places(hook_y=330, cap_y=1000, cue_y=760, note_y=1180, logo_y=176, ad_y=170, logo_w=360, logo_right=True)
     else:
-        p = Places(250, H // 2 if r.layout == "stack" else 1300, 960, 1180, 1460, 400)
+        p = Places(hook_y=250, cap_y=H // 2 if r.layout == "stack" else 1300, cue_y=960, note_y=1180, logo_y=1460,
+                   ad_y=400)
     p.hook_y = r.hook_y if r.hook_y is not None else p.hook_y
     p.cap_y = r.cap_y if r.cap_y is not None else p.cap_y
     p.ad_y = r.ad_y if r.ad_y is not None else p.ad_y
@@ -66,9 +72,10 @@ def between(ranges):
     return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in ranges) or "0"
 
 
-def panel(src, out, box, ow, oh, zoom=None, shake=None, enhance=False, extra=None):
-    """Crop `box` (w, h, x, y) of the source, scale it to ow x oh, optionally zoom (expression in t), shake,
-    clean or sharpen."""
+def panel(src, out, box, ow, oh, zoom=None, shake=None, enhance=None, extra=None):
+    """Crop `box` (w, h, x, y) of the source, scale it to ow x oh, optionally zoom (expression in t), shake and
+    treat the picture: `enhance` is None, "sharp" (light sharpening), "hq" (the webcam), "clean" or "clean_face"
+    (low-bitrate lives: deblock and denoise first)."""
     cw, ch, cx, cy = box
     pre = {"hq": ",hqdn3d=1.5:1.5:6:6", "clean": ",deblock=filter=weak:block=8,hqdn3d=2:2:5:5",
            "clean_face": ",deblock=filter=strong:block=8,hqdn3d=4:3:8:8"}.get(enhance, "")
@@ -86,7 +93,7 @@ def panel(src, out, box, ow, oh, zoom=None, shake=None, enhance=False, extra=Non
         s += ",cas=0.3,eq=contrast=1.04:saturation=1.08"
     elif enhance == "hq":
         s += ",cas=0.75,eq=contrast=1.05:saturation=1.08"
-    elif enhance:
+    elif enhance == "sharp":
         s += ",unsharp=5:5:0.8:5:5:0,eq=contrast=1.04:saturation=1.08"
     if extra:
         s += "," + extra
@@ -134,13 +141,14 @@ def find_webcam(inputs, src_w, src_h, notices):
 
 
 def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
-    """split, letter or full: the game panel and the webcam, at 1080x1920. `face` is the webcam box
-    (fractions); `punches` and `payoffs` are in Clip seconds."""
-    r, fx = recipe, set(recipe.fx)
-    pun = between(punches) if punches else None
-    shake = between([(p, p + 0.4) for p in payoffs]) if "shake" in fx and payoffs else None
-    drift = 0.06 if "drift" in fx else 0.0
-    zoom_game = f"1+{drift}*t/{max(g.duration, 1):.2f}+0.12*({pun or 0})" if pun or drift else None
+    """split, facefirst, letter or full: the game panel and the webcam, at 1080x1920. `face` is the webcam box
+    (fractions; None for letter without inset); `punches` and `payoffs` are in Clip seconds."""
+    r, effects = recipe, set(recipe.fx)
+    punch_expr = between(punches) if punches else None
+    shake = between([(p, p + 0.4) for p in payoffs]) if "shake" in effects and payoffs else None
+    drift = 0.06 if "drift" in effects else 0.0
+    zoom_game = f"1+{drift}*t/{max(g.duration, 1):.2f}+0.12*({punch_expr or 0})" if punch_expr or drift else None
+    zoom_face = f"1+0.16*({punch_expr})" if punch_expr else None
     clean = r.enhance == "clean"
 
     def face_box(aspect):
@@ -152,25 +160,28 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
                                                radius + border))
         pre, post = ("deblock=filter=strong:block=8,hqdn3d=4:3:8:8,", "cas=0.25") if clean else \
             ("", "unsharp=5:5:0.6:5:5:0")
-        w, h, fx0, fy0 = face_box(1.0)
-        g.add(f"[fs]crop={w}:{h}:{fx0}:{fy0},{pre}scale={size}:{size}:flags=lanczos,{post},format=rgba[fc];"
-              f"[{mask}]format=gray[fm];[fc][fm]alphamerge[fa]")
-        g.add(f"[{base}][{plate}]overlay={x - border}:{y - border}[pp];[pp][fa]overlay={x}:{y}[{out}]")
+        w, h, x0, y0 = face_box(1.0)
+        cam, alpha, shaped, framed = (g.label(n) for n in ("cam", "alpha", "shaped", "framed"))
+        g.add(f"[fs]crop={w}:{h}:{x0}:{y0},{pre}scale={size}:{size}:flags=lanczos,{post},format=rgba[{cam}];"
+              f"[{mask}]format=gray[{alpha}];[{cam}][{alpha}]alphamerge[{shaped}]")
+        g.add(f"[{base}][{plate}]overlay={x - border}:{y - border}[{framed}];[{framed}][{shaped}]overlay={x}:{y}[{out}]")
 
-    if r.layout == "split":
-        game_h, face_h = r.seam, H - r.seam
+    if r.layout in ("split", "facefirst"):
+        seam = r.seam or (1010 if r.layout == "split" else 820)
+        game_h = seam if r.layout == "split" else H - seam
+        face_h = H - game_h
         g.add("[joined]split=2[gs][fs]")
         g.add(panel("gs", "gp", crop_box(src_w, src_h, W / game_h, r.zoom, r.game_cx), W, game_h, zoom_game, shake,
-                    enhance="clean" if clean else False, extra=r.game_eq))
-        g.add(panel("fs", "fp", face_box(W / face_h), W, face_h, f"1+0.16*({pun})" if pun else None, None,
-                    enhance="clean_face" if clean else "hq"))
-        g.add(f"[gp][fp]vstack,drawbox=x=0:y={r.seam - 3}:w={W}:h=6:color=black:t=fill[base]")
+                    enhance="clean" if clean else None, extra=r.game_eq))
+        g.add(panel("fs", "fp", face_box(W / face_h), W, face_h, zoom_face, None, enhance="clean_face" if clean else "hq"))
+        order = "[gp][fp]" if r.layout == "split" else "[fp][gp]"
+        g.add(f"{order}vstack,drawbox=x=0:y={seam - 3}:w={W}:h=6:color=black:t=fill[base]")
     elif r.layout == "letter":
         top, gh = r.letter_y, r.letter_h
         if r.pip:
             g.add("[joined]split=2[gs][fs]")
         g.add(panel("gs" if r.pip else "joined", "gp", crop_box(src_w, src_h, W / gh, r.zoom, r.game_cx), W, gh,
-                    zoom_game, shake, enhance="clean" if clean else True, extra=r.game_eq))
+                    zoom_game, shake, enhance="clean" if clean else "sharp", extra=r.game_eq))
         last = "lt" if r.pip else "base"
         g.add(f"color=c=0x0a0a0c:s={W}x{H}:r={g.fps}:d={g.duration:.3f}[page];[page][gp]overlay=0:{top}[{last}]")
         if r.pip:
@@ -179,7 +190,7 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
     else:
         g.add("[joined]split=2[gs][fs]")
         g.add(panel("gs", "gf", crop_box(src_w, src_h, W / H, r.zoom, r.game_cx), W, H, zoom_game, shake,
-                    enhance="clean" if clean else True, extra=r.game_eq))
+                    enhance="clean" if clean else "sharp", extra=r.game_eq))
         p = {**PIP, **(r.pip or {})}
         pip("gf", "base", p["size"], p["x"], p["y"])
     g.current = "base"
@@ -187,14 +198,15 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
 
 def talk_picture(g, recipe, picture, punches, payoffs):
     """center, auto or stack: the reframed picture (from content_engine.render), with punch-ins and shakes."""
-    fx = set(recipe.fx)
+    effects = set(recipe.fx)
     g.add(f"[joined]{picture}[talk]")
-    pun = between(punches) if punches else None
-    shake = between([(p, p + 0.4) for p in payoffs]) if "shake" in fx and payoffs else None
-    if not pun and not shake:
+    punch_expr = between(punches) if punches else None
+    shake = between([(p, p + 0.4) for p in payoffs]) if "shake" in effects and payoffs else None
+    drift = 0.06 if "drift" in effects else 0.0
+    if not punch_expr and not shake and not drift:
         g.current = "talk"
         return
-    z = f"1+0.12*({pun or 0})" + (f"+0.07*({shake})" if shake else "")
+    z = f"1+{drift}*t/{max(g.duration, 1):.2f}+0.12*({punch_expr or 0})" + (f"+0.07*({shake})" if shake else "")
     crop = (f"crop={W}:{H}:x='(iw-ow)/2+18*sin(t*83)*({shake})':y='(ih-oh)/2+14*cos(t*71)*({shake})'" if shake
             else f"crop={W}:{H}")
     g.add(f"[talk]scale=w='trunc({W}*({z})/2)*2':h='trunc({H}*({z})/2)*2':eval=frame,{crop},setsar=1[base]")
@@ -210,12 +222,14 @@ def decorate(g, recipe, place, hide_at, payoffs, ass_name):
         g.add(f"[{card}]format=rgba,fade=in:st={at:.3f}:d=0.08:alpha=1,fade=out:st={at + dur - 0.1:.3f}:d=0.1:alpha=1"
               f"[{out}a];[{g.current}][{out}a]overlay=0:0:enable='between(t,{at:.3f},{at + dur:.3f})'[{out}]")
         g.current = out
+    hook_bottom = None
     if r.hook and r.hook_style in ("box", "card"):
         path = g.work / "hook.png"
         if r.hook_style == "box":
-            overlays.hook_box(path, r.hook, upper=r.hook_upper)
+            _, hook_h = overlays.hook_box(path, r.hook, upper=r.upper)
         else:
-            overlays.hook_card(path, r.hook, r.channel, upper=r.hook_upper)
+            _, hook_h = overlays.hook_card(path, r.hook, r.channel, upper=r.upper)
+        hook_bottom = place.hook_y + hook_h // 2
         hook, out = g.image(path), g.label("hk")
         g.add(f"[{hook}]format=rgba,fade=in:st=0:d=0.14:alpha=1,"
               f"scale=w='trunc(iw*(0.86+0.14*min(1,t/0.14))/2)*2':h=-2:eval=frame[{out}a];"
@@ -224,7 +238,8 @@ def decorate(g, recipe, place, hide_at, payoffs, ass_name):
     if r.logo:
         logo, out = g.image(r.logo["file"]), g.label("lg")
         x = W - 48 - place.logo_w if place.logo_right else (W - place.logo_w) // 2
-        g.add(f"[{logo}]scale={place.logo_w}:-1[{out}a];[{g.current}][{out}a]overlay={x}:{place.logo_y}[{out}]")
+        y = place.logo_y if place.logo_y is not None else (hook_bottom + 22 if hook_bottom else 860)
+        g.add(f"[{logo}]scale={place.logo_w}:-1[{out}a];[{g.current}][{out}a]overlay={x}:{y}[{out}]")
         g.current = out
     if "flash" in r.fx and payoffs:
         flash = "+".join(f"0.55*between(t,{p:.3f},{p + 0.05:.3f})+0.25*between(t,{p + 0.05:.3f},{p + 0.13:.3f})"

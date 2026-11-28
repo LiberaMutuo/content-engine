@@ -256,6 +256,46 @@ def test_without_a_face_in_the_stream_a_webcam_layout_asks_for_the_box(tmp_path)
         run(tmp_path, layout="split", segments=[[0.0, 3.0]])
 
 
+def test_letter_without_a_webcam_needs_no_face(tmp_path):
+    make_game_video(tmp_path / "game.mp4", secs=2.0)
+    result = run(tmp_path, layout="letter", segments=[[0.0, 2.0]])
+    img = frame(result.clip, 1.0)
+    assert is_dark(at(img, 1040, 620)) and is_blue(at(img, 700, 1100))
+
+
+def test_facefirst_puts_the_webcam_on_top_and_the_game_below(tmp_path):
+    make_game_video(tmp_path / "game.mp4", secs=2.0)
+    result = run(tmp_path, layout="facefirst", face=FACE, segments=[[0.0, 2.0]])
+    img = frame(result.clip, 1.5)
+    assert is_orange(at(img, 100, 400)) and is_blue(at(img, 100, 1500)) and is_dark(at(img, 100, 820))
+    assert count(frame(result.clip, 0.5), (0, 760, 1080, 880), white) > 5000          # the hook on the seam
+
+
+def test_a_talk_clip_takes_the_card_hook_clean_captions_and_every_effect(tmp_path):
+    make_game_video(tmp_path / "game.mp4", secs=3.0)
+    result = run(tmp_path, segments=[[0.0, 3.0]], hook_style="card", captions="clean",
+                 channel={"name": "Bogdan", "handle": "@bogdan"}, fx=["punch", "shake", "flash", "drift"],
+                 beats={"punch": [[0.5, 1.0]], "payoff": [1.5]}, sfx="cinematic")
+    assert dialogue(result, "Clean") and all(l.split(",", 9)[9].split("}")[-1].islower() for l in dialogue(result, "Clean"))
+    assert count(frame(result.clip, 0.5), (48, 120, 1032, 380), white) > 40000         # the card at the top
+    before, flash = frame(result.clip, 1.3).mean(), frame(result.clip, 1.52).mean()
+    assert flash > before + 20                                                        # the payoff flash
+
+
+@pytest.mark.parametrize("fields, words", [
+    ({"hook": "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE"}, "8 parole"),
+    ({"hook": "ONE *TWO* *THREE*"}, "accento"),
+    ({"segments": [[0.0, 2.0], [2.0, 4.0, 1.5]]}, "accelerat"),
+    ({"beats": {"payoff": [2.6]}, "fx": ["flash"]}, "payoff"),
+    ({"beats": {"payoff": [9.0]}}, "fuori"),
+    ({"ad": True, "rights": "proprio"}, "AD"),
+])
+def test_doubtful_choices_are_reported_to_bogdan(tmp_path, fields, words):
+    make_game_video(tmp_path / "game.mp4", secs=4.0)
+    result = run(tmp_path, **fields)
+    assert any(words in n for n in result.notices), result.notices
+
+
 # --- the Ricetta is checked when it is opened ------------------------------------------------------------------------
 @pytest.mark.parametrize("fields, words", [
     ({"layout": "sopra"}, "layout"),
@@ -273,9 +313,21 @@ def test_without_a_face_in_the_stream_a_webcam_layout_asks_for_the_box(tmp_path)
     ({"fx": ["esplosione"]}, "fx"),
     ({"fps": 50}, "fps"),
     ({"logo": {"file": "manca.png"}}, "logo"),
+    ({"logo": {"file": "r.json", "w": 0}}, "logo"),
     ({"beats": {"punch": [[2.0, 1.0]]}}, "beats"),
     ({"game_bed": 3}, "game_bed"),
     ({"zoom": 0.5}, "zoom"),
+    ({"letter_h": None}, "letter_h"),
+    ({"cta_secs": None, "cta": "FOLLOW"}, "cta_secs"),
+    ({"game_bed": None}, "game_bed"),
+    ({"hook_style": None}, "hook_style"),
+    ({"cards": [{"at": 1.0, "text": "LATER", "y": "abc"}]}, "cards"),
+    ({"cards": [{"at": 1.0, "text": "LATER", "sub": 5}]}, "cards"),
+    ({"cards": [{"at": 1.0, "dur": 0.05, "text": "LATER"}]}, "cards"),
+    ({"layout": "letter", "letter_y": 1000, "letter_h": 1500}, "letter"),
+    ({"pip": {"size": 0}}, "pip"),
+    ({"game_eq": "eq=gamma=1.2;movie=/etc/passwd"}, "game_eq"),
+    ({"layout": "split", "seam": 1600}, "seam"),
 ])
 def test_a_wrong_style_field_is_a_plain_error(tmp_path, fields, words):
     recipe = {"id": "s", "source": "game.mp4", "rights": "campagna", "segments": [[0.0, 2.0]], **fields}
