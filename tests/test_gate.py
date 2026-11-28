@@ -166,6 +166,8 @@ def test_durations_follow_the_layout_kind_or_the_command(tmp_path):
     assert gate(talk.clip, min_secs=7).ok
     game = gate(build_clip(tmp_path, "gioco", parts=((LIVELY, 19.0),), game=True, info=SPLIT))
     assert failed(game) == {"durata"} and "8–18" in game.reasons[0]
+    profile = gate(build_clip(tmp_path, "profilo", info={**SPLIT, "durations": [9, None]}))        # from the Profilo
+    assert failed(profile) == {"durata"} and "9–18" in profile.reasons[0]
 
 
 def test_without_the_render_info_the_cancello_says_so(tmp_path):

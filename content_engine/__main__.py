@@ -69,6 +69,28 @@ def gate_command(args):
     return 0 if result.ok else GATE_DISCARDED
 
 
+def profile_command(args):
+    from pathlib import Path
+
+    from content_engine.errors import EngineError
+    from content_engine.profiles import find_profile
+    try:
+        p = find_profile(args.profile, Path.cwd())
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    hexa = "#{:02X}{:02X}{:02X}".format
+    durations = f"{p.min_secs:g}–{p.max_secs:g} s" if p.min_secs and p.max_secs else (
+        f"da {p.min_secs:g} s" if p.min_secs else f"fino a {p.max_secs:g} s" if p.max_secs else "quelle del layout")
+    print(f"profilo {p.name} ok: {p.path}")
+    print(f"  nome: {p.title or '-'} · lingua: {p.language or 'rilevata'} · a pagamento: {'sì' if p.paid else 'no'}")
+    print(f"  colori: accento {hexa(*p.brand.accent)}, evidenza {hexa(*p.brand.highlight)} · font: {p.brand.font}")
+    print(f"  logo: {p.logo['file'] if p.logo else '-'} · canale: {(p.channel or {}).get('handle') or '-'}")
+    cta = (p.cta or "-").replace("\n", " / ")
+    print(f"  cta: {cta} · hashtag: {' '.join(p.hashtags) or '-'} · durata: {durations}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m content_engine",
                                  description="Strumenti di creazione contenuti di Bogdan.")
@@ -89,6 +111,9 @@ def main(argv=None):
                    help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
     p.set_defaults(run=shortlist_command)
+    p = sub.add_parser("profile", help="controlla un Profilo cliente o canale (profiles/<nome>.json)")
+    p.add_argument("profile", help="il nome del profilo o il suo file .json")
+    p.set_defaults(run=profile_command)
     p = sub.add_parser("gate", help="il Cancello: controlla una clip montata e scrive il Foglio di revisione")
     p.add_argument("clip", help="la clip, out/<id>/<id>.mp4")
     p.add_argument("--min", dest="min_secs", type=float,

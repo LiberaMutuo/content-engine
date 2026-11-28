@@ -287,9 +287,9 @@ def _subtitles(recipe, words, timeline, place, ends, notices):
     final question, CTA and the paid-partnership line."""
     duration, (hide_at, ask_at, cta_at) = timeline.duration, ends
     words = [w for w in words if not any(c["at"] - 0.05 <= w[0] < c["at"] + c["dur"] for c in recipe.cards)]
-    events = caption_events(recipe.captions, words, place.cap_y, hide_at, timeline.cuts)
+    events = caption_events(recipe.captions, words, place.cap_y, hide_at, timeline.cuts, recipe.brand)
     if recipe.hook and recipe.hook_style == "kinetic":
-        events += kinetic_events(recipe.hook, hide_at)
+        events += kinetic_events(recipe.hook, hide_at, recipe.brand)
     for note in recipe.notes:
         if note["from"] >= duration:
             notices.append(f"nota oltre la fine della clip ({duration:.1f} s), non montata: {note['text'][:40]!r}")
@@ -358,7 +358,8 @@ def render(recipe, margin=DEFAULT_MARGIN):
         frame = _talk_frame(recipe, inputs, timeline, Path("work") / recipe.id / "reframe.cmd", notices)
         talk_picture(g, recipe, frame, punches, payoffs)
     ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
-    write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices))
+    write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices),
+              recipe.brand)
     decorate(g, recipe, place, hide_at, payoffs, ass_name)
 
     has_audio = s.audio is not None
@@ -378,7 +379,10 @@ def render(recipe, margin=DEFAULT_MARGIN):
     # for the Cancello: where the game panel is, when the payoffs land and the flash brightens the picture,
     # where the texts are
     flashes = [[round(p, 3), round(p + FLASH_SECS, 3)] for p in payoffs] if "flash" in recipe.fx else []
-    (work_dir / "clip.json").write_text(json.dumps({
-        "layout": recipe.layout, "panel": list(place.panel), "payoffs": [round(p, 3) for p in payoffs],
-        "flashes": flashes, "texts": [list(rows) for rows in covered_rows(recipe, place)]}), encoding="utf-8")
+    info = {"layout": recipe.layout, "panel": list(place.panel), "payoffs": [round(p, 3) for p in payoffs],
+            "flashes": flashes, "texts": [list(rows) for rows in covered_rows(recipe, place)]}
+    profile = recipe.profile
+    if profile is not None and (profile.min_secs is not None or profile.max_secs is not None):
+        info["durations"] = [profile.min_secs, profile.max_secs]          # the Profilo's limits, for the Cancello
+    (work_dir / "clip.json").write_text(json.dumps(info), encoding="utf-8")
     return Rendered(clip=clip, notices=notices)

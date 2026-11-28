@@ -243,6 +243,12 @@ def talk_picture(g, recipe, picture, punches, payoffs):
     g.current = "base"
 
 
+def _fonts_dir():
+    """The subtitles renderer also looks in assets/fonts (Anton, a Profilo's font): when the path is safe to quote."""
+    path = str(overlays.FONTS)
+    return f":fontsdir='{path}'" if not any(c in path for c in "':\\,;[]") else ""
+
+
 def decorate(g, recipe, place, hide_at, payoffs, ass_name):
     """Over the picture: time-skip cards, the hook box or card, the logo, the payoff flash, the subtitles."""
     r = recipe
@@ -256,9 +262,9 @@ def decorate(g, recipe, place, hide_at, payoffs, ass_name):
     if r.hook and r.hook_style in ("box", "card"):
         path = g.work / "hook.png"
         if r.hook_style == "box":
-            _, hook_h = overlays.hook_box(path, r.hook, upper=r.upper)
+            _, hook_h = overlays.hook_box(path, r.hook, upper=r.upper, brand=r.brand)
         else:
-            _, hook_h = overlays.hook_card(path, r.hook, r.channel, upper=r.upper)
+            _, hook_h = overlays.hook_card(path, r.hook, r.channel, upper=r.upper, brand=r.brand)
         hook_bottom = place.hook_y + hook_h // 2
         hook, out = g.image(path), g.label("hk")
         g.add(f"[{hook}]format=rgba,fade=in:st=0:d=0.14:alpha=1,"
@@ -277,7 +283,7 @@ def decorate(g, recipe, place, hide_at, payoffs, ass_name):
         out = g.label("fl")
         g.add(f"[{g.current}]eq=brightness='{flash}':eval=frame[{out}]")
         g.current = out
-    g.add(f"[{g.current}]ass={ass_name},fps={g.fps},format=yuv420p[vout]")
+    g.add(f"[{g.current}]ass={ass_name}{_fonts_dir()},fps={g.fps},format=yuv420p[vout]")
 
 
 def _still(g, name, draw, *args):

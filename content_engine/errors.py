@@ -19,3 +19,7 @@ class RenderError(EngineError):
 
 class ClipError(EngineError):
     """A Clip the Cancello cannot check."""
+
+
+class ProfileError(EngineError):
+    """A Profilo that cannot be used."""

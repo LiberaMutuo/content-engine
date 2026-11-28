@@ -23,6 +23,7 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
 - Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con sottotitoli, Note, Domanda finale e hook kinetic; l'hook box o card è disegnato nel video). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
 - Cancello di una clip montata: `python3 -m content_engine gate out/<id>/<id>.mp4` → `esito: ok` o `esito: scartata` con i motivi, più il Foglio di revisione `out/<id>/<id>.review.png` (vedi il passo 4 della procedura).
+- Controllo di un Profilo cliente o canale: `python3 -m content_engine profile <nome>` (file in `profiles/<nome>.json`, ADR 0006).
 - Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
 
 ## Procedura: dal video lungo alle clip
@@ -40,6 +41,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in quattro passi.
    Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
 3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e passa la clip dal Cancello (passo 4).
    - `source`: il valore di "Sorgente" in `SHORTLIST.md`: il percorso assoluto del file, oppure il link (YouTube o Twitch).
+   - `profile`: il Profilo del cliente o del canale (`profiles/<nome>.json`, ADR 0006). Dà colori, font, logo, canale, CTA, lingua, durate del Cancello e la scritta AD solo se la campagna è a pagamento: con un Profilo non scrivere `ad`. Gli altri campi della ricetta vincono sul Profilo. Un cliente nuovo vuol dire un Profilo nuovo, sul modello di `profiles/esempio.json`.
    - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato. Nel gameplay, se c'è azione, accelera i tratti di passaggio con un terzo valore `[a, b, 1.4]` (di solito da 1,25 a 1,6; il motore accetta da 1,0 a 1,6 e avvisa se dentro c'è parlato). Chiudi sulla frase finale forte.
    - `hook`: massimo 8 parole, una sola `*parola*` d'accento, **vero rispetto alla clip**; meglio se apre una domanda che la clip chiude.
    - `layout`:
@@ -55,12 +57,12 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in quattro passi.
      - `beats` con `fx` (punch-in sulle reazioni, il payoff su un momento visivo) e `sfx` (`light`, `meme`, `cinematic`: suoni nostri, il whoosh più basso);
      - `fixes`: parolacce ed errori;
      - `logo`;
-     - `ad: true` solo per le campagne a pagamento.
+     - `ad: true` solo per le campagne a pagamento, e solo senza Profilo.
    - Una ricetta dello Studio si adatta così: scegli la variante e il suo hook; aggiungi l'inizio della sezione `src/` ai tempi di `segments` e `beats`; `overlay` diventa `logo`; `campaign.paid` diventa `ad`. Esempio: `brett_12_carroof` nell'ADR 0005 e nel ticket 07.
 4. **Cancello**: `python3 -m content_engine gate out/<id>/<id>.mp4`.
    Controlla da solo:
    - formato 1080×1920 a 30 o 60 fps;
-   - durata: 8–18 s nei layout di gioco, 15–45 s nel parlato (`--min` e `--max` la cambiano);
+   - durata: quella del Profilo, altrimenti 8–18 s nei layout di gioco e 15–45 s nel parlato (`--min` e `--max` vincono);
    - il primo secondo cambia;
    - nessun tratto buio o fermo oltre 2 s;
    - un cambio d'immagine almeno ogni ~3 s (uno zoom lento su un'immagine ferma non conta);

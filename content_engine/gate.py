@@ -35,7 +35,8 @@ DARK = 20                       # grey level under which a cell is dark
 LUFS_TOLERANCE = 1.0
 SILENCE_DB, MAX_SILENCE = -50, 2.0
 FPS_OK = (30, 60)
-DURATIONS = {"game": (8.0, 18.0), "talk": (15.0, 45.0), None: (7.0, 60.0)}    # CLAUDE.md, until the Profili
+DURATIONS = {"game": (8.0, 18.0), "talk": (15.0, 45.0), None: (7.0, 60.0)}    # CLAUDE.md, when the Profilo
+                                                                               # does not say
 TILES, TILE = 10, 5             # frames on the sheet, Clip pixels for one sheet pixel
 AFTER_PAYOFF = 0.15             # the sheet shows the payoff just after the flash
 BY_EYE = ("volto nel quadro", "hook leggibile", "logo che non copre l'azione", "payoff visibile",
@@ -113,7 +114,10 @@ def clip_info(clip):
     flashes = info.get("flashes") if isinstance(info.get("flashes"), list) else []
     flashes = [f for f in flashes if isinstance(f, list) and len(_numbers(f)) == 2]
     texts = info.get("texts") if isinstance(info.get("texts"), list) else []
-    return {"layout": info.get("layout") if isinstance(info.get("layout"), str) else None,
+    durations = info.get("durations") if isinstance(info.get("durations"), list) else []
+    durations = [d if isinstance(d, (int, float)) and d > 0 else None for d in durations[:2]] if len(durations) == 2 \
+        else [None, None]
+    return {"layout": info.get("layout") if isinstance(info.get("layout"), str) else None, "durations": durations,
             "panel": _numbers(info.get("panel")), "payoffs": _numbers(info.get("payoffs")),
             "flashes": [tuple(_numbers(f)) for f in flashes],
             "texts": tuple(tuple(_numbers(t)) for t in texts if isinstance(t, list) and len(_numbers(t)) == 2)}
@@ -356,7 +360,8 @@ def review_sheet(result, secs, tiles, payoffs, picture, path):
 
 def gate(clip, min_secs=None, max_secs=None):
     """Every check on `clip` (out/<id>/<id>.mp4, made by the render), the Foglio di revisione (<id>.review.png)
-    and the verdict with its reasons (<id>.gate.json). Durations default to the rules of the layout's kind."""
+    and the verdict with its reasons (<id>.gate.json). Durations: the arguments, else the Profilo's (from the
+    render), else the rules of the layout's kind."""
     clip = Path(clip).resolve()
     if not clip.is_file():
         raise ClipError(f"non trovo la clip {clip}: dai il file montato dal render, out/<id>/<id>.mp4")
@@ -368,7 +373,10 @@ def gate(clip, min_secs=None, max_secs=None):
     notices = [] if kind(info) else [
         f"non trovo work/{clip.stem}/clip.json: guardo tutto il quadro come per il parlato e la durata 7–60 s; "
         "in una clip di gioco i testi possono nascondere un gioco fermo. Rimonta la clip con il render"]
-    default_min, default_max = DURATIONS[kind(info)]
+    kind_min, kind_max = DURATIONS[kind(info)]
+    profile_min, profile_max = info.get("durations", [None, None])                # the Profilo's, from the render
+    default_min = kind_min if profile_min is None else profile_min
+    default_max = kind_max if profile_max is None else profile_max
     picture = picture_of(info)
     if kind(info) == "game" and picture.share != GAME_SHARE:
         notices.append(f"il pannello gioco in work/{clip.stem}/clip.json non si legge: guardo tutto il quadro come "
