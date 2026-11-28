@@ -73,9 +73,10 @@ def delivered(project):
     write_choice(folder, [
         {"recipe": "talk_01_ok.json", "category": "educativo", "description": "una prova del motore",
          "comment": "e tu come l'avresti detto?"},
-        {"recipe": "talk_02_corta.json", "description": "troppo corta", "comment": "?"},
-        {"recipe": "talk_03_rotta.json", "description": "rotta", "comment": "?"},
-        {"recipe": "talk_04_vista.json", "description": "vista", "comment": "?", "rejected": "volto tagliato"},
+        {"recipe": "talk_02_corta.json", "description": "troppo corta", "comment": "quanto è corta?"},
+        {"recipe": "talk_03_rotta.json", "description": "rotta", "comment": "dove finisce il video?"},
+        {"recipe": "talk_04_vista.json", "description": "vista", "comment": "si vede il volto?",
+         "rejected": "volto tagliato"},
     ], discarded=[{"candidate": 1, "reason": "lettura della chat"}])
 
     def no_network(*args, **kwargs):
@@ -132,7 +133,7 @@ def test_a_second_run_rebuilds_the_consegna_without_montare_again(delivered):
 
 def test_zero_clips_is_an_empty_consegna_with_its_report(delivered):
     folder, _ = delivered
-    write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "x", "comment": "?",
+    write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "x", "comment": "si vede il payoff?",
                            "rejected": "payoff non si vede"}])
     done = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
     assert done.returncode == 0, done.stderr
@@ -141,26 +142,52 @@ def test_zero_clips_is_an_empty_consegna_with_its_report(delivered):
     assert "0 clip" in done.stdout and "payoff non si vede" in (out / "RAPPORTO.md").read_text(encoding="utf-8")
 
 
+def remake_here(folder, **kwargs):
+    from content_engine.remake import remake
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(folder)
+        return remake("talk.mp4", rights="campagna", profile="cli", **kwargs)
+
+
 @pytest.mark.parametrize("change, message", [
     ({"rights": "proprio"}, "diritti"),
     ({"profile": "esempio"}, "profilo"),
+    ({"source": "../../altro.mp4"}, "fonte"),
 ])
 def test_a_recipe_must_agree_with_the_command(delivered, change, message):
-    from content_engine.remake import remake
     folder, _ = delivered
     work = folder / "work" / "talk"
-    (work / "talk_09.json").write_text(json.dumps({"id": "talk_09", "segments": [[0.2, 6.6]], **change}))
+    (folder / "altro.mp4").write_bytes((folder / "talk.mp4").read_bytes())
+    (work / "talk_09.json").write_text(json.dumps({"id": "talk_09", "segments": [[0.2, 6.6]],
+                                                   "source": "../../talk.mp4", **change}))
     (work / "scelta.json").write_text(json.dumps({"clips": [{"recipe": "talk_09.json", "description": "x",
-                                                             "comment": "?"}]}))
-    with pytest.MonkeyPatch.context() as mp:
-        mp.chdir(folder)
-        result = remake("talk.mp4", rights="campagna", profile="cli")
-    (gone,) = result.discarded
-    assert message in gone.reason
+                                                             "comment": "che ne dici?"}]}))
+    (gone,) = remake_here(folder).discarded
+    assert gone.stage == "ricetta" and message in gone.reason
+
+
+def test_the_same_profile_or_fonte_written_another_way_is_fine_and_ids_are_unique(delivered):
+    folder, _ = delivered
+    work = folder / "work" / "talk"
+    same = {"id": "talk_08", "profile": "../../profiles/cli.json", "source": str(folder / "talk.mp4")}
+    (work / "a.json").write_text(json.dumps(same))                                     # no segments: a recipe error
+    (work / "b.json").write_text(json.dumps(same))
+    (work / "scelta.json").write_text(json.dumps({"clips": [
+        {"recipe": "a.json", "description": "x", "comment": "che ne dici?"},
+        {"recipe": "b.json", "description": "y", "comment": "e di questa?"}]}))
+    first, second = remake_here(folder).discarded
+    assert "segment" in first.reason and "profilo" not in first.reason and "fonte" not in first.reason
+    assert "già" in second.reason
 
 
 @pytest.mark.parametrize("choice, message", [
-    ({"clips": [{"recipe": "manca.json", "description": "x", "comment": "?"}]}, "manca.json"),
+    ({"clips": [{"recipe": "manca.json", "description": "x", "comment": "che ne dici?"}]}, "manca.json"),
+    ({"clips": [{"recipe": "../talk/talk_01_ok.json", "description": "x", "comment": "che ne dici?"}]}, "nome"),
+    ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "che ne dici?"},
+                {"recipe": "talk_01_ok.json", "description": "y", "comment": "e di questa?"}]}, "già"),
+    ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "like e segui"}]}, "domanda"),
+    ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "che ne dici?", "checked": "sì"}]},
+     "checked"),
     ({"clips": [{"recipe": "talk_01_ok.json"}]}, "description"),
     ({"clips": [], "discarded": [{"candidate": "uno"}]}, "discarded"),
     ({"clip": []}, "clips"),
@@ -172,12 +199,67 @@ def test_a_wrong_choice_stops_with_a_clear_message(delivered, choice, message):
     assert done.returncode == 1 and message in done.stderr and "Traceback" not in done.stderr
 
 
-def test_rights_are_required_and_the_profile_must_exist(tmp_path):
+def test_rights_and_profile_are_required_and_checked_before_any_work(tmp_path):
     make_talk(tmp_path / "talk.mp4", secs=3.0)
     assert run_remake("talk.mp4", "--profilo", "esempio", cwd=tmp_path).returncode == 2       # argparse: required
-    missing = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "nessuno", cwd=tmp_path)
+    assert run_remake("talk.mp4", "--diritti", "cliente", cwd=tmp_path).returncode == 2
+    missing = run_remake("talk.mp4", "--diritti", "cliente", "--profilo", "nessuno", cwd=tmp_path)
     assert missing.returncode == 1 and "nessuno" in missing.stderr
+    bad_id = run_remake("talk.mp4", "--diritti", "cliente", "--profilo", "esempio", "--id", "../x", cwd=tmp_path)
+    assert bad_id.returncode == 1 and "--id" in bad_id.stderr
     assert not (tmp_path / "work").exists()                                                  # stopped before work
+
+
+def test_a_folder_of_work_belongs_to_one_fonte(delivered):
+    folder, _ = delivered
+    make_talk(folder / "altra.mp4", secs=3.0)
+    other = run_remake("altra.mp4", "--diritti", "campagna", "--profilo", "cli", "--id", "talk", cwd=folder)
+    assert other.returncode == 1 and "altra fonte" in other.stderr
+
+
+def test_the_visual_check_is_tracked_until_it_is_done(delivered):
+    folder, _ = delivered
+    write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "una prova", "comment": "che ne dici?"}])
+    todo = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
+    report = folder / "out" / "consegna" / "talk" / "RAPPORTO.md"
+    assert "da controllare a vista (1 clip)" in todo.stdout and "**da fare**" in report.read_text(encoding="utf-8")
+    write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "una prova", "comment": "che ne dici?",
+                           "checked": True}])
+    done = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
+    assert "da controllare" not in done.stdout and "controllo a vista: fatto" in report.read_text(encoding="utf-8")
+
+
+def test_rimonta_makes_the_clip_again(delivered):
+    folder, _ = delivered
+    write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "una prova", "comment": "che ne dici?"}])
+    clip = folder / "out" / "talk_01_ok" / "talk_01_ok.mp4"
+    before = clip.stat().st_mtime_ns
+    remake_here(folder, rerender=True)
+    assert clip.stat().st_mtime_ns > before
+
+
+def test_a_new_language_makes_the_shortlist_again(tmp_path):
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "cli.json").write_text(json.dumps(PROFILE))
+    make_talk(tmp_path / "talk.mp4")
+    assert run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=tmp_path).returncode == 0
+    again = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", "--lingua", "it", cwd=tmp_path)
+    assert again.returncode == 0 and "riuso" not in again.stdout
+    assert json.loads((tmp_path / "work" / "talk" / "shortlist.json").read_text())["language"] == "it"
+
+
+def test_times_texts_and_spans_of_a_consegna():
+    from types import SimpleNamespace
+    from content_engine.delivery import ChosenClip, Delivered, Outcome, schedule, source_span, texts
+    from content_engine.profiles import SLOTS
+    assert schedule(SLOTS, 4) == [("17:30", 0), ("20:00", 0), ("01:00", 1), ("17:30", 1)]
+    assert schedule(["12:30", "18:30"], 3) == [("12:30", 0), ("18:30", 0), ("12:30", 1)]
+    assert source_span([[300, 301], [100, 110], [112, 120], [400, 410]]) == "1:40–2:00, 6:40–6:50"
+    clip = Outcome("x", ChosenClip("x.json", "una frase", "una domanda?"), stage="consegnata", span="0:10–0:20")
+    unpaid = SimpleNamespace(id="u", name="", paid=False, hashtags=["#tag"], slots=SLOTS, default_slots=True)
+    t = texts("2026-11-28", "job", unpaid, [Delivered("ore0100_x.mp4", "01:00", 1, clip)])
+    assert "pubblica alle 01:00 (domani)" in t and "una frase #tag" in t
+    assert "#ad" not in t and "Contenuto brandizzato" not in t and "Orari dello Studio" in t
 
 
 def test_claude_md_has_the_remake_procedure():

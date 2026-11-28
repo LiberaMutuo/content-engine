@@ -41,6 +41,11 @@ class Profile:
     max_secs: float | None = None
     slots: tuple = SLOTS        # the times to post the Clips of one Consegna, in order
 
+    @property
+    def default_slots(self):
+        """True when the Profilo leaves the times to the Studio's (a US TikTok audience)."""
+        return tuple(self.slots) == SLOTS
+
 
 def _rgb(text):
     return tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))

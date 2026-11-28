@@ -113,16 +113,17 @@ def remake_command(args):
         print(f"ora scegli i Momenti, scrivi le ricette e work/{r.remake_id}/scelta.json come dice CLAUDE.md "
               "(remake), poi rilancia lo stesso comando")
         return 0
-    for name, when, later, o in r.delivered:
-        print(f"ok · {o.recipe_id} → {name} ({when}{f', fra {later} giorni' if later else ''})")
-        for note in o.notices:
+    for d in r.delivered:
+        print(f"ok · {d.outcome.recipe_id} → {d.name} ({d.schedule})")
+        for note in d.outcome.notices:
             print(f"  attenzione: {note}")
     for o in r.discarded:
         print(f"scartata · {o.recipe_id} · {o.stage}: {o.reason}")
     print(f"consegna: {r.folder} ({len(r.delivered)} clip)")
     print(f"rapporto: {r.folder / 'RAPPORTO.md'}")
-    if r.delivered:
-        print("controllo a vista sui fogli in revisione/: " + " · ".join(BY_EYE))
+    if r.to_check:
+        print(f"da controllare a vista ({len(r.to_check)} clip), sui fogli in revisione/: " + " · ".join(BY_EYE))
+        print("poi in scelta.json \"checked\": true (tutto sì) o \"rejected\" con il motivo, e rilancia")
     return 0
 
 
@@ -150,7 +151,8 @@ def main(argv=None):
                                        "Cancello e Consegna")
     p.add_argument("source", help="file video, link YouTube o VOD Twitch")
     p.add_argument("--diritti", dest="rights", required=True, help="base dei diritti: campagna, cliente o proprio")
-    p.add_argument("--profilo", dest="profile", help="il Profilo del cliente o del canale (profiles/<nome>.json)")
+    p.add_argument("--profilo", dest="profile", required=True,
+                   help="il Profilo del cliente o del canale (profiles/<nome>.json)")
     p.add_argument("--id", help="nome della cartella di lavoro (di default dal nome del file o dal link)")
     p.add_argument("--lingua", dest="language", help="lingua del video (it, en...), se il rilevamento sbaglia")
     p.add_argument("--rimonta", dest="rerender", action="store_true", help="rimonta anche le clip già pronte")

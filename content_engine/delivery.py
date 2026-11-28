@@ -9,19 +9,20 @@ from pathlib import Path
 from content_engine.errors import ChoiceError
 from content_engine.gate import BY_EYE
 from content_engine.moments import mmss
-from content_engine.profiles import SLOTS
 
-PICK_KEYS = {"recipe", "description", "comment", "category", "rejected"}
+CLIP_KEYS = {"recipe", "description", "comment", "category", "rejected", "checked"}
+JOIN_GAP = 10.0             # Segmenti closer than this read as one stretch of the Fonte
 
 
 @dataclass
-class Pick:
-    """One Clip of scelta.json: its Ricetta, the texts to post it and, after the visual check, why it is out."""
+class ChosenClip:
+    """One Clip of scelta.json: its Ricetta, the texts to post it and the visual check (done, or why it failed)."""
     recipe: str
     description: str
     comment: str
     category: str = ""
     rejected: str = ""
+    checked: bool = False
 
 
 @dataclass
@@ -35,26 +36,42 @@ class Choice:
 class Outcome:
     """What happened to one chosen Clip."""
     recipe_id: str
-    pick: Pick
-    ok: bool = False
-    stage: str = ""         # where it stopped: ricetta, montaggio, Cancello, a vista
+    chosen: ChosenClip
+    stage: str = ""         # where it stopped: ricetta, montaggio, Cancello, a vista; "consegnata" when it passed
     reason: str = ""
     clip: Path | None = None
     sheet: Path | None = None
-    moment: str = ""        # its stretch of the Fonte, "1:04:40–1:05:02"
+    span: str = ""          # where it comes from in the Fonte, "1:04:40–1:05:02"
     hook: str = ""
     notices: list = field(default_factory=list)
 
+    @property
+    def ok(self):
+        return self.stage == "consegnata"
+
+
+@dataclass
+class Delivered:
+    name: str               # the file in the Consegna, ore1730_<id>.mp4
+    when: str               # the time to post it, Italian time
+    day: int                # 0: the day of the Consegna, 1: the day after...
+    outcome: Outcome
+
+    @property
+    def schedule(self):
+        later = {0: "", 1: " (domani)"}.get(self.day, f" (fra {self.day} giorni)")
+        return f"{self.when}{later}"
+
 
 def _text(item, key, where, required=True):
-    v = item.get(key, "" if not required else None)
+    v = item.get(key, None if required else "")
     if not isinstance(v, str) or (required and not v.strip()):
         raise ChoiceError(f"{where}: serve \"{key}\", un testo non vuoto")
     return v.strip()
 
 
 def read_choice(path):
-    """scelta.json, checked: every Ricetta it names must be next to it."""
+    """scelta.json, checked: every Ricetta it names is a .json file next to it, each named once."""
     path = Path(path)
     usage = ("scrivi {\"clips\": [{\"recipe\": \"<id>_01_slug.json\", \"description\": \"...\", \"comment\": "
              "\"domanda?\", \"category\": \"funny\"}], \"discarded\": [{\"candidate\": 2, \"reason\": \"...\"}]} "
@@ -63,20 +80,28 @@ def read_choice(path):
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise ChoiceError(f"{path} non è un JSON valido: {e}")
-    if not isinstance(data, dict) or not isinstance(data.get("clips"), list) or set(data) - {"clips", "discarded",
-                                                                                              "note"}:
+    if not isinstance(data, dict) or not isinstance(data.get("clips"), list) or \
+            set(data) - {"clips", "discarded", "note"}:
         raise ChoiceError(f"{path}: servono \"clips\" (e \"discarded\", \"note\"): {usage}")
     clips = []
     for n, item in enumerate(data["clips"], 1):
         where = f"{path.name}, clip {n}"
-        if not isinstance(item, dict) or set(item) - PICK_KEYS:
-            raise ChoiceError(f"{where}: campi ammessi {', '.join(sorted(PICK_KEYS))}: {usage}")
-        pick = Pick(recipe=_text(item, "recipe", where), description=_text(item, "description", where),
-                    comment=_text(item, "comment", where), category=_text(item, "category", where, False),
-                    rejected=_text(item, "rejected", where, False))
-        if not (path.parent / pick.recipe).is_file():
-            raise ChoiceError(f"{where}: la ricetta {pick.recipe} non c'è in {path.parent}")
-        clips.append(pick)
+        if not isinstance(item, dict) or set(item) - CLIP_KEYS:
+            raise ChoiceError(f"{where}: campi ammessi {', '.join(sorted(CLIP_KEYS))}: {usage}")
+        chosen = ChosenClip(recipe=_text(item, "recipe", where), description=_text(item, "description", where),
+                            comment=_text(item, "comment", where), category=_text(item, "category", where, False),
+                            rejected=_text(item, "rejected", where, False), checked=item.get("checked", False))
+        if not isinstance(chosen.checked, bool):
+            raise ChoiceError(f"{where}: \"checked\" è true dopo il controllo a vista, altrimenti false")
+        if not chosen.comment.endswith("?") or len(chosen.comment) < 8:
+            raise ChoiceError(f"{where}: \"comment\" è la domanda del primo commento, vera e specifica sulla clip "
+                              f"(finisce con ?): {chosen.comment!r}")
+        name = chosen.recipe
+        if Path(name).name != name or not name.endswith(".json") or not (path.parent / name).is_file():
+            raise ChoiceError(f"{where}: \"recipe\" è il nome di un file .json in {path.parent}: {name!r}")
+        if any(c.recipe == name for c in clips):
+            raise ChoiceError(f"{where}: la ricetta {name} è già nella scelta")
+        clips.append(chosen)
     discarded = data.get("discarded", [])
     if not isinstance(discarded, list) or not all(
             isinstance(d, dict) and isinstance(d.get("candidate"), int) and isinstance(d.get("reason"), str)
@@ -88,16 +113,30 @@ def read_choice(path):
     return Choice(clips=clips, discarded=discarded, note=note)
 
 
-def moment(segments):
-    """The stretch of the Fonte a Clip comes from (without its preview, when the first Segmento is one)."""
+def source_span(segments):
+    """Where a Clip comes from in the Fonte, without its preview (a first Segmento taken from later on):
+    "1:04:40–1:05:02", or "1:40–1:52, 5:02–5:10" when the story jumps."""
     story = segments[1:] if len(segments) > 1 and segments[0][0] > segments[1][0] else segments
-    return f"{mmss(min(s[0] for s in story))}–{mmss(max(s[1] for s in story))}"
+    stretches = []
+    for a, b, *_ in sorted(story):
+        if stretches and a - stretches[-1][1] <= JOIN_GAP:
+            stretches[-1][1] = max(stretches[-1][1], b)
+        else:
+            stretches.append([a, b])
+    return ", ".join(f"{mmss(a)}–{mmss(b)}" for a, b in stretches)
 
 
-def slot(profile, k):
-    """The time to post the k-th Clip of a Consegna, and the day after today it falls on."""
-    slots = profile.slots if profile else SLOTS
-    return slots[k % len(slots)], k // len(slots)
+def schedule(slots, n):
+    """The times to post n Clips, in order, and the day each falls on: a time earlier than the one before is the
+    next day (01:00 after 20:00)."""
+    out, day, prev = [], 0, None
+    for k in range(n):
+        when = slots[k % len(slots)]
+        if prev is not None and when <= prev:
+            day += 1
+        out.append((when, day))
+        prev = when
+    return out
 
 
 def _checklist(paid):
@@ -107,34 +146,33 @@ def _checklist(paid):
 
 
 def texts(day, remake_id, profile, delivered):
-    """TESTI_<day>.txt: for every Clip, when to post it and what to write."""
-    paid = bool(profile and profile.paid)
-    tags = " ".join(profile.hashtags) if profile else ""
-    default_slots = profile is None or tuple(profile.slots) == SLOTS
-    lines = [f"TESTI · {remake_id} · {day}"]
-    if profile:
-        lines.append(f"Profilo: {profile.id} ({profile.name or '-'}) · campagna a pagamento: {'sì' if paid else 'no'}")
-    if default_slots:
+    """TESTI_<day>.txt: for every Clip, when to post it and what to write. #ad only for a paid campaign: the
+    Profilo decides it, as it decides the AD line in the picture."""
+    tags = " ".join(profile.hashtags)
+    lines = [f"TESTI · {remake_id} · {day}",
+             f"Profilo: {profile.id} ({profile.name or '-'}) · campagna a pagamento: {'sì' if profile.paid else 'no'}"]
+    if profile.default_slots:
         lines.append("Orari dello Studio (pubblico USA, ora italiana): per un altro pubblico mettili nel Profilo "
                      "(\"slots\").")
-    for name, when, later, o in delivered:
-        description = " ".join(part for part in (o.pick.description, "#ad" if paid else "", tags) if part)
-        lines += ["", f"=== {name} · pubblica alle {when}{f' (fra {later} giorni)' if later else ''} ===",
-                  f"Categoria: {o.pick.category or '-'}", f"Momento: {o.moment} della fonte", "Descrizione:",
-                  description, "Primo commento (da fissare):", o.pick.comment, "Checklist:",
-                  *[f"[ ] {item}" for item in _checklist(paid)]]
+    for d in delivered:
+        o = d.outcome
+        description = " ".join(part for part in (o.chosen.description, "#ad" if profile.paid else "", tags) if part)
+        lines += ["", f"=== {d.name} · pubblica alle {d.schedule} ===", f"Categoria: {o.chosen.category or '-'}",
+                  f"Momento: {o.span} della fonte", "Descrizione:", description, "Primo commento (da fissare):",
+                  o.chosen.comment, "Checklist:", *[f"[ ] {item}" for item in _checklist(profile.paid)]]
     return "\n".join(lines) + "\n"
 
 
-def report(day, meta, profile, choice, outcomes, delivered, candidates):
+def report(day, job, profile, choice, outcomes, delivered, candidates):
     """RAPPORTO.md: the Fonte, what was delivered, what was discarded and why, what is left to do by hand."""
-    lines = [f"# Rapporto · {meta['id']} · {day}", "", f"- Fonte: `{meta['source']}`",
-             f"- Diritti: {meta['rights']} · Profilo: {f'{profile.id} ({profile.name})' if profile else 'nessuno'}",
-             f"- Consegna: {len(delivered)} clip su {len(outcomes)} scelte · `{meta['folder']}`", ""]
-    lines.append("## Consegnate")
-    for name, when, later, o in delivered:
-        lines.append(f"- `{name}` ({when}{f', fra {later} giorni' if later else ''}) · {o.recipe_id} · momento "
-                     f"{o.moment} · hook \"{o.hook}\" · Cancello ok")
+    lines = [f"# Rapporto · {job['id']} · {day}", "", f"- Fonte: `{job['source']}`",
+             f"- Diritti: {job['rights']} · Profilo: {profile.id} ({profile.name or '-'})",
+             f"- Consegna: {len(delivered)} clip su {len(outcomes)} scelte · `{job['folder']}`", "", "## Consegnate"]
+    for d in delivered:
+        o = d.outcome
+        seen = "fatto" if o.chosen.checked else "**da fare**"
+        lines.append(f"- `{d.name}` ({d.schedule}) · {o.recipe_id} · momento {o.span} · hook \"{o.hook}\" · "
+                     f"Cancello ok · controllo a vista: {seen}")
         lines += [f"  - attenzione: {n}" for n in o.notices]
     if not delivered:
         lines.append("- nessuna: meglio zero clip che una clip debole")
@@ -156,35 +194,35 @@ def report(day, meta, profile, choice, outcomes, delivered, candidates):
         lines += ["", "## Note", choice.note]
     lines += ["", "## Prima di mandare a Bogdan",
               f"- Controllo a vista su ogni foglio in `revisione/`: {' · '.join(BY_EYE)}.",
-              "- Basta un no: scrivi \"rejected\" con il motivo nella clip di scelta.json e rilancia lo stesso remake.",
+              "- Tutto sì: `\"checked\": true` nella clip di scelta.json. Basta un no: `\"rejected\"` con il motivo. "
+              "Poi rilancia lo stesso remake: non rimonta, rifà la Consegna.",
               "- Niente è stato pubblicato: le clip le pubblica Bogdan."]
     return "\n".join(lines) + "\n"
 
 
 def clear(folder):
     """Empty a Consegna folder of what a remake wrote there before (nothing else is touched)."""
-    for pattern in ("*.mp4", "TESTI_*.txt", "RAPPORTO.md", "revisione/*.png"):
+    for pattern in ("ore[0-9][0-9][0-9][0-9]_*.mp4", "TESTI_*.txt", "RAPPORTO.md", "revisione/*.review.png"):
         for old in folder.glob(pattern):
             old.unlink()
 
 
-def deliver(folder, day, meta, profile, choice, outcomes, candidates):
-    """Write the Consegna into `folder`: returns the delivered (name, time, days later, Outcome)."""
+def deliver(folder, day, job, profile, choice, outcomes, candidates):
+    """Write the Consegna into `folder`; returns what was delivered (Delivered)."""
     folder.mkdir(parents=True, exist_ok=True)
     clear(folder)
-    delivered = []
-    for o in [o for o in outcomes if o.ok]:
-        when, later = slot(profile, len(delivered))
-        name = f"ore{when.replace(':', '')}_{o.recipe_id}.mp4"
-        shutil.copy2(o.clip, folder / name)
-        delivered.append((name, when, later, o))
+    passed = [o for o in outcomes if o.ok]
+    delivered = [Delivered(f"ore{when.replace(':', '')}_{o.recipe_id}.mp4", when, later, o)
+                 for (when, later), o in zip(schedule(profile.slots, len(passed)), passed)]
+    for d in delivered:
+        shutil.copy2(d.outcome.clip, folder / d.name)
     sheets = [o.sheet for o in outcomes if o.sheet and o.sheet.is_file()]
     if sheets:
         (folder / "revisione").mkdir(exist_ok=True)
         for sheet in sheets:
             shutil.copy2(sheet, folder / "revisione" / sheet.name)
     if delivered:
-        (folder / f"TESTI_{day}.txt").write_text(texts(day, meta["id"], profile, delivered), encoding="utf-8")
-    (folder / "RAPPORTO.md").write_text(report(day, meta, profile, choice, outcomes, delivered, candidates),
+        (folder / f"TESTI_{day}.txt").write_text(texts(day, job["id"], profile, delivered), encoding="utf-8")
+    (folder / "RAPPORTO.md").write_text(report(day, job, profile, choice, outcomes, delivered, candidates),
                                         encoding="utf-8")
     return delivered
