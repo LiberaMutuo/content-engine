@@ -57,20 +57,25 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in quattro passi.
      - `logo`;
      - `ad: true` solo per le campagne a pagamento.
    - Una ricetta dello Studio si adatta così: scegli la variante e il suo hook; aggiungi l'inizio della sezione `src/` ai tempi di `segments` e `beats`; `overlay` diventa `logo`; `campaign.paid` diventa `ad`. Esempio: `brett_12_carroof` nell'ADR 0005 e nel ticket 07.
-4. **Cancello**: `python3 -m content_engine gate out/<id>/<id>.mp4` (durata ammessa 7–60 s; `--min` e `--max` la cambiano).
+4. **Cancello**: `python3 -m content_engine gate out/<id>/<id>.mp4`.
    Controlla da solo:
-   - formato 1080×1920 a 30 o 60 fps e durata;
-   - il primo secondo si muove;
+   - formato 1080×1920 a 30 o 60 fps;
+   - durata: 8–18 s nei layout di gioco, 15–45 s nel parlato (`--min` e `--max` la cambiano);
+   - il primo secondo cambia;
    - nessun tratto buio o fermo oltre 2 s;
-   - un cambio d'immagine almeno ogni ~3 s (nei layout di gioco conta solo il pannello gioco, i testi sopra non contano);
+   - un cambio d'immagine almeno ogni ~3 s (uno zoom lento su un'immagine ferma non conta);
    - sottotitoli presenti;
    - audio a -14 ± 1 LUFS, picco sotto -1 dBTP, nessun silenzio oltre 2 s.
-   Scrive il Foglio di revisione `out/<id>/<id>.review.png` (10 fotogrammi, quelli del payoff segnati PAYOFF, i tratti bocciati in rosso) e `<id>.gate.json`. Esce con `esito: ok` (codice 0) o `esito: scartata` e i motivi (codice 2). Una clip scartata non si consegna: correggi la ricetta e rimonta, al massimo 2 giri, poi si scarta.
+   Nei layout di gioco guarda solo il Pannello gioco: i testi sopra non nascondono un gioco fermo. Lo sa da `work/<id>/clip.json`, che scrive il render. Se manca (clip rinominata, spostata o montata prima del ticket 08) lo dice con una riga `attenzione:` e guarda tutto il quadro: rimonta la clip.
+   Una clip senza parlato o da un sorgente muto viene sempre scartata (sottotitoli e audio).
+   Scrive il Foglio di revisione `out/<id>/<id>.review.png` (esito e motivi, 10 fotogrammi, quelli subito dopo il payoff segnati PAYOFF, i tratti bocciati in rosso) e `<id>.gate.json`. Esce con `esito: ok` (codice 0) o `esito: scartata` e i motivi (codice 3). Una clip scartata non si consegna: correggi la ricetta e rimonta, al massimo 2 giri, poi si scarta.
    **Controllo a vista**, sempre, anche con esito ok: apri il Foglio di revisione e rispondi sì o no a
    - volto nel quadro (occhi dentro il pannello, mai tagliati);
    - hook leggibile;
    - logo che non copre l'azione;
-   - payoff visibile sullo schermo (fotogrammi PAYOFF).
+   - payoff visibile sullo schermo (fotogrammi PAYOFF);
+   - reazione che cambia nel corso della clip (non la stessa posa dall'inizio alla fine);
+   - sottotitoli giusti.
    Basta un no e la clip si scarta, anche se il giorno finisce con zero clip.
 
 ## Ricetta minima

@@ -1,10 +1,14 @@
-"""What is inside a video file: stream durations, read with ffprobe."""
+"""What is inside a video file: stream durations and size (ffprobe), loudness (ffmpeg ebur128)."""
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from content_engine.errors import RenderError
+
+TARGET_LUFS = -14.0        # the loudness of every Clip
+MAX_TRUE_PEAK = -1.0       # dBTP
 
 
 @dataclass
@@ -57,3 +61,13 @@ def frame_size(path):
     except (TypeError, ValueError):
         rotation = 0
     return (h, w) if abs(rotation) % 180 == 90 else (w, h)
+
+
+def loudness(path):
+    """Integrated loudness (LUFS) and true peak (dBTP) of `path`: None for what ffmpeg could not measure."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=peak=true",
+                          "-f", "null", "-"], capture_output=True, text=True).stderr
+    summary = err[err.rfind("Summary:"):]
+    i = re.search(r"I:\s+(-?[\d.]+) LUFS", summary)
+    p = re.search(r"Peak:\s+(-?[\d.]+) dBFS", summary)
+    return (float(i.group(1)) if i else None), (float(p.group(1)) if p else None)

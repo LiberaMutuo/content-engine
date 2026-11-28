@@ -24,6 +24,7 @@ Le parole del progetto. Nei ticket, nei test e nel codice si usano questi termin
 - **Beat** (`beats`): i secondi del Sorgente dove succede qualcosa: `punch` (le reazioni, dove il quadro si stringe con il punch-in) e `payoff` (il momento forte, con l'effetto sonoro e, se chiesti, scossa e lampo).
 - **Effetti sonori nostri** (`sfx`): suoni sintetizzati dal motore (whoosh, boom, pop, ding, riser), mai presi da altri. Si abbassano quando c'è voce; il whoosh resta più basso degli altri.
 - **Cancello** (`gate`): l'insieme di controlli automatici e a vista che una Clip deve superare per essere consegnata. Meglio zero clip che una clip debole.
-- **Foglio di revisione** (`review_sheet`): l'immagine con i fotogrammi della Clip e l'esito del Cancello.
+- **Pannello gioco** (`panel`): nei layout di gioco, la parte della Clip dove sta l'immagine del gioco (sopra la webcam in `split`, sotto in `facefirst`, la fascia in `letter`, tutto il quadro in `full`). Il render scrive dov'è in `work/<id>/clip.json`, con i payoff e i lampi; il Cancello guarda solo lì.
+- **Foglio di revisione** (`review_sheet`): l'immagine con l'esito del Cancello e i suoi motivi, 10 fotogrammi della Clip (il primo, l'ultimo e quelli subito dopo i payoff, segnati PAYOFF) e i tratti bocciati in rosso: serve al controllo a vista.
 - **Profilo** (`profile`): le impostazioni di un cliente o di un canale: logo, colori, font, lingua, hashtag, CTA.
 - **Consegna** (`delivery`): le Clip che superano il Cancello più il file TESTI con descrizione, primo commento e checklist, mandati a Bogdan.

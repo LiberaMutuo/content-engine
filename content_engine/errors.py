@@ -15,3 +15,7 @@ class SourceError(EngineError):
 
 class RenderError(EngineError):
     """ffmpeg or the transcription failed while making the Clip."""
+
+
+class ClipError(EngineError):
+    """A Clip the Cancello cannot check."""

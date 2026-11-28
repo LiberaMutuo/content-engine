@@ -3,7 +3,6 @@ webcam layouts) with hook, captions, Note, final question and effects, mix the s
 it to -14 LUFS. Adapted from wastedclips-studio (studio.py: render, level_fix)."""
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,17 +12,15 @@ from content_engine.captions import (ad_event, caption_events, clean_words, cue_
                                      write_ass)
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
-from content_engine.layouts import Graph, decorate, find_webcam, game_panel, game_picture, places, talk_picture
+from content_engine.layouts import FLASH_SECS, Graph, decorate, find_webcam, game_picture, places, talk_picture
 from content_engine.overlays import parse_words
 from content_engine.recipe import GAME_LAYOUTS
-from content_engine.media import frame_size, streams
+from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
 from content_engine.sources import DEFAULT_MARGIN, NOT_MEASURED, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
                                       language_notice, load_transcript, transcribe_parts, transcript_for)
 
-TARGET_LUFS = -14.0
-LUFS_TOLERANCE = 0.7
-MAX_TRUE_PEAK = -1.0
+LUFS_TOLERANCE = 0.7      # the render aims inside this; the Cancello accepts a little more
 SILENT_LUFS = -60.0
 END_SLACK = 0.05            # containers round durations: a Segmento may end this much past the stream
 
@@ -53,16 +50,6 @@ def check_segments(segments, s):
             raise RecipeError(f"segmento [{a}, {b}] oltre la fine dell'audio del sorgente ({s.audio:.2f} s)")
 
 
-def measure(path):
-    """Integrated loudness (LUFS) and true peak (dBTP) of `path`."""
-    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=peak=true",
-                          "-f", "null", "-"], capture_output=True, text=True).stderr
-    summary = err[err.rfind("Summary:"):]
-    i = re.search(r"I:\s+(-?[\d.]+) LUFS", summary)
-    p = re.search(r"Peak:\s+(-?[\d.]+) dBFS", summary)
-    return (float(i.group(1)) if i else None), (float(p.group(1)) if p else None)
-
-
 def _level_ok(lufs, peak):
     return abs(lufs - TARGET_LUFS) <= LUFS_TOLERANCE and peak is not None and peak < MAX_TRUE_PEAK - 0.1
 
@@ -79,7 +66,7 @@ def level(master, clip, max_tries=6):
     """Write `clip` from `master` (video + uncompressed audio) at -14 LUFS with the true peak under -1 dBTP.
     Every try starts again from the master: the gain grows by what the limiter took, and the limiter ceiling
     drops when AAC overshoot pushes the true peak over the limit. Returns (lufs, peak), or None for silence."""
-    lufs, _ = measure(master)
+    lufs, _ = loudness(master)
     if lufs is None or lufs <= SILENT_LUFS:
         _encode_final(master, clip)
         return None
@@ -91,7 +78,7 @@ def level(master, clip, max_tries=6):
             _encode_final(master, tmp, f"volume={gain:.2f}dB,aresample=192000,"
                                        f"alimiter=limit={10 ** (ceiling_db / 20):.4f}:attack=1:release=50:level=false,"
                                        "aresample=48000")
-            lufs, peak = measure(tmp)
+            lufs, peak = loudness(tmp)
             score = abs(lufs - TARGET_LUFS) + max(0.0, peak - MAX_TRUE_PEAK + 0.1) * 2
             if best is None or score < best[0]:
                 tmp.replace(clip)
@@ -387,8 +374,9 @@ def render(recipe, margin=DEFAULT_MARGIN):
     finally:
         master.unlink(missing_ok=True)
         mix.unlink(missing_ok=True)
-    # for the Cancello: where the game panel is and when the payoffs land
+    # for the Cancello: where the game panel is, when the payoffs land and when the flash brightens the picture
+    flashes = [[round(p, 3), round(p + FLASH_SECS, 3)] for p in payoffs] if "flash" in recipe.fx else []
     (work_dir / "clip.json").write_text(json.dumps({
-        "id": recipe.id, "layout": recipe.layout, "panel": game_panel(recipe), "duration": round(duration, 3),
-        "payoffs": [round(p, 3) for p in payoffs]}), encoding="utf-8")
+        "layout": recipe.layout, "panel": list(place.panel), "payoffs": [round(p, 3) for p in payoffs],
+        "flashes": flashes}), encoding="utf-8")
     return Rendered(clip=clip, notices=notices)
