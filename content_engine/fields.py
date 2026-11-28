@@ -70,8 +70,8 @@ class Fields:
         v = self.data.get("logo")
         if v is None:
             return None
-        if not isinstance(v, dict) or "file" not in v:
-            self.fail("logo", "Serve {\"file\": \"logo.png\", \"w\": 380, \"y\": 176}.")
+        if not isinstance(v, dict) or "file" not in v or set(v) - {"file", "w", "y"}:
+            self.fail("logo", "Serve {\"file\": \"logo.png\", \"w\": 380, \"y\": 176} (solo file, w, y).")
         out = {"file": self.file("logo", v["file"])}
         for k, lo in (("w", 40), ("y", 0)):
             if k in v:
@@ -83,10 +83,22 @@ class Fields:
     def channel(self):
         """The channel of the card hook: {"name", "handle"} and the avatar file, if any."""
         v = self.value("channel", {})
-        if not isinstance(v, dict) or not all(isinstance(v.get(k, ""), str) for k in ("name", "handle", "avatar")):
+        if not isinstance(v, dict) or set(v) - {"name", "handle", "avatar"} or \
+                not all(isinstance(v.get(k, ""), str) for k in ("name", "handle", "avatar")):
             self.fail("channel", "Serve {\"name\": \"WastedClips\", \"handle\": \"@wastedclips79\", "
-                                 "\"avatar\": \"file.png\"}.")
+                                 "\"avatar\": \"file.png\"} (solo name, handle, avatar).")
         out = {"name": v.get("name", ""), "handle": v.get("handle", "")}
         if v.get("avatar"):
             out["avatar"] = self.file("channel", v["avatar"])
         return out
+
+    def language(self):
+        """The language of the subtitles (a Whisper code), or None to detect it."""
+        language = self.text("language", None)
+        if language is not None:
+            from content_engine.transcript import check_language
+            try:
+                check_language(language)
+            except RecipeError as e:
+                raise self.error(f"\"language\"{self.where}: {e}")
+        return language

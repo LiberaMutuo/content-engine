@@ -358,6 +358,23 @@ def review_sheet(result, secs, tiles, payoffs, picture, path):
     return path
 
 
+def durations(info, min_secs=None, max_secs=None):
+    """The durations the Clip may have: the arguments, else the Profilo's (from the render; a bound it leaves out
+    is the widest one, 7 or 60 s), else the rules of the layout's kind."""
+    profile = info.get("durations", [None, None])
+    if any(v is not None for v in profile):
+        wide = DURATIONS[None]
+        default = [wide[i] if v is None else v for i, v in enumerate(profile)]
+    else:
+        default = DURATIONS[kind(info)]
+    low = default[0] if min_secs is None else min_secs
+    high = default[1] if max_secs is None else max_secs
+    if low > high:
+        raise ClipError(f"durata minima {_italian(low)} s più grande della massima {_italian(high)} s: controlla "
+                        "--min e --max o le durate del profilo")
+    return low, high
+
+
 def gate(clip, min_secs=None, max_secs=None):
     """Every check on `clip` (out/<id>/<id>.mp4, made by the render), the Foglio di revisione (<id>.review.png)
     and the verdict with its reasons (<id>.gate.json). Durations: the arguments, else the Profilo's (from the
@@ -373,18 +390,14 @@ def gate(clip, min_secs=None, max_secs=None):
     notices = [] if kind(info) else [
         f"non trovo work/{clip.stem}/clip.json: guardo tutto il quadro come per il parlato e la durata 7–60 s; "
         "in una clip di gioco i testi possono nascondere un gioco fermo. Rimonta la clip con il render"]
-    kind_min, kind_max = DURATIONS[kind(info)]
-    profile_min, profile_max = info.get("durations", [None, None])                # the Profilo's, from the render
-    default_min = kind_min if profile_min is None else profile_min
-    default_max = kind_max if profile_max is None else profile_max
+    min_secs, max_secs = durations(info, min_secs, max_secs)
     picture = picture_of(info)
     if kind(info) == "game" and picture.share != GAME_SHARE:
         notices.append(f"il pannello gioco in work/{clip.stem}/clip.json non si legge: guardo tutto il quadro come "
                        "per il parlato. Rimonta la clip con il render")
     frames = skip_flashes(read_frames(clip, picture), info.get("flashes", []))
     checks = [format_check(clip),
-              duration_check(secs, default_min if min_secs is None else min_secs,
-                             default_max if max_secs is None else max_secs),
+              duration_check(secs, min_secs, max_secs),
               *picture_checks(frames, picture), captions_check(clip), audio_check(clip, s.audio is not None, secs)]
     payoffs = info.get("payoffs", [])
     tiles = tile_times(secs, payoffs)

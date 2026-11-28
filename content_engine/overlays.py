@@ -16,13 +16,17 @@ RED, LIME, YELLOW, DARK = (230, 40, 50), (200, 255, 46), (255, 210, 63), (15, 15
 WEIGHTS = {"Black": "black", "ExtraBold": "extrabold", "Bold": "bold", "Medium": "medium"}
 
 
+BOX = (255, 212, 0)          # the box of the final question and the CTA, the type of the time-skip cards
+
+
 @dataclass(frozen=True)
 class Brand:
-    """How a client's Clips look (from its Profilo): the accent colour (hook word, card ring, the word of the boxed
-    subtitles), the highlight colour (the word of the other subtitles, the kinetic hook) and the font family of
-    the hook and the subtitles."""
+    """How a client's Clips look (the Stile of its Profilo): the accent colour (hook word, card ring, the word of
+    the boxed subtitles), the highlight colour (the word of the other subtitles, the kinetic hook), the box colour
+    (final question, CTA, time-skip cards) and the font family of the hook and the subtitles."""
     accent: tuple = RED
     highlight: tuple = LIME
+    box: tuple = BOX
     font: str = "Inter"
 
 
@@ -35,12 +39,25 @@ def _asset_fonts():
     return found
 
 
-def has_font(family):
-    """True when the family is in assets/fonts or installed (fontconfig)."""
-    if family.lower() in _asset_fonts():
-        return True
-    r = subprocess.run(["fc-list", f":family={family}", "family"], capture_output=True, text=True)
-    return bool(r.stdout.strip())
+def shipped(family):
+    """True for a family that only assets/fonts has (not installed on the system)."""
+    return family.lower() in _asset_fonts()
+
+
+def font_family(name):
+    """The family as the font itself writes it ("inter" -> "Inter"), or None when it is neither in assets/fonts nor
+    installed (fontconfig would quietly give another font)."""
+    path = _font_file(name, "Black")
+    if not path:
+        return None
+    family = ImageFont.truetype(path, 10).getname()[0]
+    return family if family.lower() == name.strip().lower() else None
+
+
+def face_name(family, weight):
+    """The full name of the face drawn for `weight` ("Inter Black", "Anton"): the subtitles ask for the same one."""
+    name, style = ImageFont.truetype(_font_file(family, weight), 10).getname()
+    return name if style == "Regular" else f"{name} {style}"
 
 
 @lru_cache(maxsize=None)
@@ -234,7 +251,7 @@ def hook_card(path, text, channel, upper=False, brand=Brand(), width=984, pad=32
     return width, height
 
 
-def time_card(path, text, sub=None, y=1350):
+def time_card(path, text, sub=None, y=1350, brand=Brand()):
     """Our own time-skip card ("2 MINUTES LATER..."): black frame, big condensed type."""
     im = Image.new("RGBA", (W, H), (8, 8, 10, 255))
     d = ImageDraw.Draw(im)
@@ -244,9 +261,10 @@ def time_card(path, text, sub=None, y=1350):
         if d.textlength(text, font=f) <= W - 120:
             break
         size -= 6
-    d.text((W // 2, y), text, font=f, fill=YELLOW, anchor="mm", stroke_width=4, stroke_fill=(0, 0, 0))
+    d.text((W // 2, y), text, font=f, fill=tuple(brand.box), anchor="mm", stroke_width=4, stroke_fill=(0, 0, 0))
     if sub:
-        d.text((W // 2, y + size // 2 + 60), sub, font=font("Bold", 46), fill=(235, 235, 235), anchor="mm")
+        d.text((W // 2, y + size // 2 + 60), sub, font=font("Bold", 46, brand.font), fill=(235, 235, 235),
+               anchor="mm")
     im.save(path)
 
 

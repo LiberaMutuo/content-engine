@@ -80,13 +80,17 @@ def profile_command(args):
         print(f"errore: {e}", file=sys.stderr)
         return 1
     hexa = "#{:02X}{:02X}{:02X}".format
-    durations = f"{p.min_secs:g}–{p.max_secs:g} s" if p.min_secs and p.max_secs else (
-        f"da {p.min_secs:g} s" if p.min_secs else f"fino a {p.max_secs:g} s" if p.max_secs else "quelle del layout")
-    print(f"profilo {p.name} ok: {p.path}")
-    print(f"  nome: {p.title or '-'} · lingua: {p.language or 'rilevata'} · a pagamento: {'sì' if p.paid else 'no'}")
-    print(f"  colori: accento {hexa(*p.brand.accent)}, evidenza {hexa(*p.brand.highlight)} · font: {p.brand.font}")
-    print(f"  logo: {p.logo['file'] if p.logo else '-'} · canale: {(p.channel or {}).get('handle') or '-'}")
+    if p.min_secs or p.max_secs:
+        durations = f"{p.min_secs or 7:g}–{p.max_secs or 60:g} s"
+    else:
+        durations = "quella del layout (gioco 8–18 s, parlato 15–45 s)"
+    handle = p.channel.get("handle") if p.channel else None
     cta = (p.cta or "-").replace("\n", " / ")
+    print(f"profilo {p.id} ok: {p.path}")
+    print(f"  nome: {p.name or '-'} · lingua: {p.language or 'rilevata'} · a pagamento: {'sì' if p.paid else 'no'}")
+    print(f"  colori: accento {hexa(*p.brand.accent)}, evidenza {hexa(*p.brand.highlight)}, riquadro "
+          f"{hexa(*p.brand.box)} · font: {p.brand.font}")
+    print(f"  logo: {p.logo['file'] if p.logo else '-'} · canale: {handle or '-'}")
     print(f"  cta: {cta} · hashtag: {' '.join(p.hashtags) or '-'} · durata: {durations}")
     return 0
 

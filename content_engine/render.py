@@ -7,13 +7,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from content_engine import audio, quality, reframe, sfx
+from content_engine import audio, overlays, quality, reframe, sfx
 from content_engine.captions import (ad_event, caption_events, clean_words, cue_event, kinetic_events, note_event,
                                      write_ass)
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
-from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, game_picture,
-                                    places, talk_picture)
+from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, fonts_dir,
+                                    game_picture, places, talk_picture)
 from content_engine.overlays import parse_words
 from content_engine.recipe import GAME_LAYOUTS
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
@@ -360,6 +360,10 @@ def render(recipe, margin=DEFAULT_MARGIN):
     ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
     write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices),
               recipe.brand)
+    if not fonts_dir() and overlays.shipped(recipe.brand.font):
+        notices.append(f"font {recipe.brand.font}: il percorso del motore ({overlays.FONTS}) ha caratteri che ffmpeg "
+                       "non accetta, quindi i sottotitoli escono in un altro font. Sposta il motore in una cartella "
+                       "senza ' : , ; [ ]")
     decorate(g, recipe, place, hide_at, payoffs, ass_name)
 
     has_audio = s.audio is not None

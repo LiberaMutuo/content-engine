@@ -6,7 +6,7 @@ import re
 
 from content_engine.geometry import CLIP_H as H, CLIP_W as W
 from content_engine import overlays
-from content_engine.overlays import Brand, breaks, is_emoji, parse_words
+from content_engine.overlays import Brand, breaks, face_name, is_emoji, parse_words
 from content_engine.timeline import Timeline
 
 CAPTION_Y = 1300
@@ -19,24 +19,24 @@ def ass_colour(rgb):
 LIME = ass_colour(overlays.LIME)
 CAPTION_STYLES = ("pop", "karaoke", "clean", "boxed")
 STYLE_NAMES = {"pop": "Pop", "karaoke": "Kara", "clean": "Clean", "boxed": "Boxed"}
-STYLE_LINES = [   # Name, font weight, then the fields after Fontname with {bold} for the Bold field
-    ("Pop", "Black", "88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,{bold},0,0,0,100,100,0,0,1,9,0,5,60,60,0,1"),
-    ("Kara", "Black", "78,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,{bold},0,0,0,100,100,0,0,1,8,3,5,70,70,0,1"),
-    ("Clean", "ExtraBold", "66,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,{bold},0,0,0,100,100,0,0,1,2,4,5,80,80,0,1"),
-    ("Boxed", "Black", "54,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,{bold},0,0,0,100,100,0,0,3,14,0,5,120,120,0,1"),
-    ("Kin", "Black", "96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,{bold},0,0,0,100,100,-1,0,1,7,4,7,0,0,0,1"),
-    ("CTA", "Black", "62,&H00000000,&H00000000,&H0000D4FF,&H0000D4FF,{bold},0,0,0,100,100,0,0,3,18,0,5,90,90,0,1"),
-    ("Ad", "Black", "42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H50000000,{bold},0,0,0,100,100,1,0,3,12,0,7,0,0,0,1"),
-    ("Note", "ExtraBold", "60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,{bold},0,0,0,100,100,0,0,1,5,3,5,80,80,0,1"),
+STYLE_LINES = [   # Name, font weight, then the fields after Fontname; {box} is the Brand's box colour
+    ("Pop", "Black", "88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,9,0,5,60,60,0,1"),
+    ("Kara", "Black", "78,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,8,3,5,70,70,0,1"),
+    ("Clean", "ExtraBold", "66,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,4,5,80,80,0,1"),
+    ("Boxed", "Black", "54,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,5,120,120,0,1"),
+    ("Kin", "Black", "96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,-1,0,1,7,4,7,0,0,0,1"),
+    ("CTA", "Black", "62,&H00000000,&H00000000,{box},{box},0,0,0,0,100,100,0,0,3,18,0,5,90,90,0,1"),
+    ("Ad", "Black", "42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H50000000,0,0,0,0,100,100,1,0,3,12,0,7,0,0,0,1"),
+    ("Note", "ExtraBold", "60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,5,3,5,80,80,0,1"),
 ]
 
 
 def header(brand=Brand()):
-    """The ASS header with the styles in the Brand's font: Inter by its weights, another family in bold."""
-    styles = []
-    for name, weight, rest in STYLE_LINES:
-        font, bold = (f"Inter {weight}", "0") if brand.font == "Inter" else (brand.font, "-1")
-        styles.append(f"Style: {name},{font}," + rest.format(bold=bold))
+    """The ASS header: every style asks for the face the hook is drawn with ("Inter Black", "Anton"), never a
+    synthetic bold; the final question and the CTA sit on the Brand's box colour."""
+    box = "&H00" + ass_colour(brand.box)[2:-1]
+    styles = [f"Style: {name},{face_name(brand.font, weight)}," + rest.format(box=box)
+              for name, weight, rest in STYLE_LINES]
     return ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
             "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "

@@ -240,22 +240,24 @@ def load_recipe(path):
     base_dir = path.parent.resolve()
     f = Fields(data, base_dir)
     profile = find_profile(data["profile"], base_dir) if "profile" in data else None
-    language = f.text("language", None)
-    if language is not None:
-        from content_engine.transcript import check_language
-        check_language(language)
     transcript = f.text("transcript", None)
-    # the Ricetta wins over its Profilo, except for the AD line: the Profilo knows whether the campaign is paid
+    # the Ricetta wins over its Profilo (a field it writes, even empty, is its own), except for the AD line: only
+    # the Profilo knows whether the campaign is paid
+
+    def own(key, read, from_profile, default):
+        return read() if key in data or profile is None else (from_profile if from_profile is not None else default)
+    language = own("language", f.language, profile and profile.language, None)
+    cta = own("cta", lambda: f.text("cta", ""), profile and profile.cta, "")
+    logo = own("logo", f.logo, profile and profile.logo, None)
+    channel = own("channel", f.channel, profile and profile.channel, {"name": "", "handle": ""})
+    ad = f.flag("ad", None)
     if profile is not None:
-        language = language or profile.language
-        if "ad" in data and data["ad"] != profile.paid:
+        if ad is not None and ad != profile.paid:
             paid = "sì" if profile.paid else "no"
-            raise RecipeError(f"\"ad\": {json.dumps(data['ad'])} contraddice il profilo {profile.name} (campagna a "
-                              f"pagamento: {paid}). Togli \"ad\" dalla ricetta: lo decide il profilo")
-    cta = f.text("cta", "") if "cta" in data or profile is None else (profile.cta or "")
-    logo = f.logo() if "logo" in data or profile is None else profile.logo
-    channel = f.channel() if "channel" in data or profile is None or profile.channel is None else profile.channel
-    ad = profile.paid if profile is not None else f.flag("ad", False)
+            raise RecipeError(f"\"ad\": {json.dumps(ad)} contraddice il profilo {profile.id} (campagna a pagamento: "
+                              f"{paid}). Togli \"ad\" dalla ricetta: lo decide il profilo")
+        ad = profile.paid
+    ad = bool(ad)
     layout = _layout(f)
     letter_y, letter_h = f.number("letter_y", 650, 0, 1900, integer=True), f.number("letter_h", 940, 200, 1920, integer=True)
     if layout == "letter" and letter_y + letter_h > 1920:
