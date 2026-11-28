@@ -5,6 +5,8 @@ import sys
 from content_engine import doctor
 from content_engine.sources import DEFAULT_MARGIN, MAX_MARGIN
 
+GATE_DISCARDED = 3        # exit code of a Clip the Cancello discards (2 is argparse's, for a wrong command)
+
 
 def render_command(args):
     from content_engine.errors import EngineError
@@ -47,6 +49,26 @@ def shortlist_command(args):
     return 0
 
 
+def gate_command(args):
+    from content_engine.errors import EngineError
+    from content_engine.gate import BY_EYE, gate
+    try:
+        result = gate(args.clip, min_secs=args.min_secs, max_secs=args.max_secs)
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    for notice in result.notices:
+        print(f"attenzione: {notice}")
+    for c in result.checks:
+        print(f"{c.name}: {'ok' if c.ok else 'NO'} · {c.detail}")
+    print(f"esito: {'ok' if result.ok else 'scartata'}")
+    for reason in result.reasons:
+        print(f"  - {reason}")
+    print(f"foglio di revisione: {result.sheet}")
+    print("controllo a vista: " + " · ".join(BY_EYE))
+    return 0 if result.ok else GATE_DISCARDED
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m content_engine",
                                  description="Strumenti di creazione contenuti di Bogdan.")
@@ -67,6 +89,13 @@ def main(argv=None):
                    help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
     p.set_defaults(run=shortlist_command)
+    p = sub.add_parser("gate", help="il Cancello: controlla una clip montata e scrive il Foglio di revisione")
+    p.add_argument("clip", help="la clip, out/<id>/<id>.mp4")
+    p.add_argument("--min", dest="min_secs", type=float,
+                   help="durata minima in secondi (di solito 8 per il gioco, 15 per il parlato)")
+    p.add_argument("--max", dest="max_secs", type=float,
+                   help="durata massima in secondi (di solito 18 per il gioco, 45 per il parlato)")
+    p.set_defaults(run=gate_command)
     args = ap.parse_args(argv)
     return args.run(args)
 

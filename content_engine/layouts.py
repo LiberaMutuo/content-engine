@@ -10,6 +10,7 @@ from content_engine.geometry import CLIP_H as H, CLIP_W as W
 
 WEBCAM_GROW = 2.4         # a webcam box found from a face: this many face widths around it
 PIP = {"size": 330, "x": 44, "y": 1180}
+FLASH_SECS = 0.13         # the payoff flash: bright for 0.05 s, then fading
 
 
 @dataclass
@@ -23,20 +24,28 @@ class Places:
     ad_y: int
     logo_w: int = 560
     logo_right: bool = False
+    panel: tuple = (0, 0, W, H)     # where the game picture is (x0, y0, x1, y1): what the Cancello watches
+
+
+SEAMS = {"split": 1010, "facefirst": 820}     # where the game panel meets the webcam, by default
+
+
+def seam(recipe):
+    return recipe.seam or SEAMS[recipe.layout]
 
 
 def places(recipe):
     r = recipe
     if r.layout == "split":
-        seam = r.seam or 1010
-        p = Places(hook_y=seam, cap_y=min(seam + 420, 1800), cue_y=seam, note_y=490, logo_y=176, ad_y=330)
+        y = seam(r)
+        p = Places(hook_y=y, cap_y=min(y + 420, 1800), cue_y=y, note_y=490, logo_y=176, ad_y=330, panel=(0, 0, W, y))
     elif r.layout == "facefirst":
-        seam = r.seam or 820
-        p = Places(hook_y=seam, cap_y=min(seam + 570, 1800), cue_y=seam, note_y=min(seam + 360, 1700), logo_y=None,
-                   ad_y=330)
+        y = seam(r)
+        p = Places(hook_y=y, cap_y=min(y + 570, 1800), cue_y=y, note_y=min(y + 360, 1700), logo_y=None,
+                   ad_y=330, panel=(0, y, W, H))
     elif r.layout == "letter":
         p = Places(hook_y=380, cap_y=r.letter_y + r.letter_h - 170, cue_y=r.letter_y + r.letter_h // 2, note_y=1180,
-                   logo_y=r.letter_y - 160, ad_y=170)
+                   logo_y=r.letter_y - 160, ad_y=170, panel=(0, r.letter_y, W, r.letter_y + r.letter_h))
     elif r.layout == "full":     # the Studio drew no box hook here: ours sits at 330, so the AD line moves up
         p = Places(hook_y=330, cap_y=1000, cue_y=760, note_y=1180, logo_y=176, ad_y=170, logo_w=360, logo_right=True)
     else:
@@ -48,6 +57,25 @@ def places(recipe):
     if r.logo:
         p.logo_w, p.logo_y = r.logo.get("w", p.logo_w), r.logo.get("y", p.logo_y)
     return p
+
+
+def covered_rows(recipe, place):
+    """The rows of the Clip (y0, y1) where the engine draws texts over the picture: hook, subtitles, notes, final
+    question or CTA, AD line, logo. Generous: the Cancello leaves them out when it looks at the picture."""
+    r, p = recipe, place
+    rows = [(p.cap_y - 130, p.cap_y + 130)]
+    if r.hook:
+        rows.append((p.hook_y - 200, p.hook_y + 200))
+    if r.notes:
+        rows.append((p.note_y - 100, p.note_y + 100))
+    if r.ask or r.cta:
+        rows.append((p.cue_y - 150, p.cue_y + 150))
+    if r.ad:
+        rows.append((p.ad_y - 10, p.ad_y + 70))
+    if r.logo:
+        top = p.logo_y if p.logo_y is not None else p.hook_y + 200
+        rows.append((top, top + p.logo_w // 2))
+    return [(max(0, a), min(H, b)) for a, b in rows]
 
 
 def fit_box(x, y, w, h, aspect, src_w, src_h):
@@ -168,15 +196,15 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
         g.add(f"[{base}][{plate}]overlay={x - border}:{y - border}[{framed}];[{framed}][{shaped}]overlay={x}:{y}[{out}]")
 
     if r.layout in ("split", "facefirst"):
-        seam = r.seam or (1010 if r.layout == "split" else 820)
-        game_h = seam if r.layout == "split" else H - seam
+        seam_y = seam(r)
+        game_h = seam_y if r.layout == "split" else H - seam_y
         face_h = H - game_h
         g.add("[joined]split=2[gs][fs]")
         g.add(panel("gs", "gp", crop_box(src_w, src_h, W / game_h, r.zoom, r.game_cx), W, game_h, zoom_game, shake,
                     enhance="clean" if clean else None, extra=r.game_eq))
         g.add(panel("fs", "fp", face_box(W / face_h), W, face_h, zoom_face, None, enhance="clean_face" if clean else "hq"))
         order = "[gp][fp]" if r.layout == "split" else "[fp][gp]"
-        g.add(f"{order}vstack,drawbox=x=0:y={seam - 3}:w={W}:h=6:color=black:t=fill[base]")
+        g.add(f"{order}vstack,drawbox=x=0:y={seam_y - 3}:w={W}:h=6:color=black:t=fill[base]")
     elif r.layout == "letter":
         top, gh = r.letter_y, r.letter_h
         inset = r.pip is not None
@@ -244,7 +272,7 @@ def decorate(g, recipe, place, hide_at, payoffs, ass_name):
         g.add(f"[{logo}]scale={place.logo_w}:-1[{out}a];[{g.current}][{out}a]overlay={x}:{y}[{out}]")
         g.current = out
     if "flash" in r.fx and payoffs:
-        flash = "+".join(f"0.55*between(t,{p:.3f},{p + 0.05:.3f})+0.25*between(t,{p + 0.05:.3f},{p + 0.13:.3f})"
+        flash = "+".join(f"0.55*between(t,{p:.3f},{p + 0.05:.3f})+0.25*between(t,{p + 0.05:.3f},{p + FLASH_SECS:.3f})"
                          for p in payoffs)
         out = g.label("fl")
         g.add(f"[{g.current}]eq=brightness='{flash}':eval=frame[{out}]")

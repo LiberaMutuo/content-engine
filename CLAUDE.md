@@ -22,10 +22,11 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 - Preparazione di una sessione nuova: `./setup.sh` (aggiungi `--blender` solo se serve Blender: scarica ~400 MB).
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
 - Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con sottotitoli, Note, Domanda finale e hook kinetic; l'hook box o card è disegnato nel video). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
+- Cancello di una clip montata: `python3 -m content_engine gate out/<id>/<id>.mp4` → `esito: ok` o `esito: scartata` con i motivi, più il Foglio di revisione `out/<id>/<id>.review.png` (vedi il passo 4 della procedura).
 - Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
 
 ## Procedura: dal video lungo alle clip
-Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
+Finché non arriva il comando unico `remake` (ticket 10) si fa in quattro passi.
 
 1. **Shortlist**: `python3 -m content_engine shortlist <video, link YouTube o VOD Twitch> --diritti campagna|cliente|proprio [--id slug] [--lingua it]`.
    Con un link YouTube scarica una copia leggera (immagine bassa, audio pieno) in `work/sources/`; l'HD arriva al render, solo per i secondi scelti. **Dalle sessioni cloud YouTube blocca i download** (controllo anti-bot sui datacenter): il motore lo dice; in quel caso il video va scaricato dal PC o chiesto al cliente e passato come file. Non aggirare il blocco e non usare cookie di account.
@@ -37,7 +38,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
    - avere senso entro 2 secondi, senza bisogno di contesto;
    - non poggiare su promo, sponsor, letture di chat o tratti morti.
    Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
-3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e guarda la clip prima di consegnarla.
+3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Poi `python3 -m content_engine render <ricetta>` e passa la clip dal Cancello (passo 4).
    - `source`: il valore di "Sorgente" in `SHORTLIST.md`: il percorso assoluto del file, oppure il link (YouTube o Twitch).
    - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato. Nel gameplay, se c'è azione, accelera i tratti di passaggio con un terzo valore `[a, b, 1.4]` (di solito da 1,25 a 1,6; il motore accetta da 1,0 a 1,6 e avvisa se dentro c'è parlato). Chiudi sulla frase finale forte.
    - `hook`: massimo 8 parole, una sola `*parola*` d'accento, **vero rispetto alla clip**; meglio se apre una domanda che la clip chiude.
@@ -56,6 +57,26 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in tre passi.
      - `logo`;
      - `ad: true` solo per le campagne a pagamento.
    - Una ricetta dello Studio si adatta così: scegli la variante e il suo hook; aggiungi l'inizio della sezione `src/` ai tempi di `segments` e `beats`; `overlay` diventa `logo`; `campaign.paid` diventa `ad`. Esempio: `brett_12_carroof` nell'ADR 0005 e nel ticket 07.
+4. **Cancello**: `python3 -m content_engine gate out/<id>/<id>.mp4`.
+   Controlla da solo:
+   - formato 1080×1920 a 30 o 60 fps;
+   - durata: 8–18 s nei layout di gioco, 15–45 s nel parlato (`--min` e `--max` la cambiano);
+   - il primo secondo cambia;
+   - nessun tratto buio o fermo oltre 2 s;
+   - un cambio d'immagine almeno ogni ~3 s (uno zoom lento su un'immagine ferma non conta);
+   - sottotitoli presenti;
+   - audio a -14 ± 1 LUFS, picco sotto -1 dBTP, nessun silenzio oltre 2 s.
+   Nei layout di gioco guarda solo il Pannello gioco; in tutti i layout lascia fuori le righe dei testi (hook, sottotitoli, note, domanda, logo): un testo non nasconde mai un'immagine ferma o buia. Lo sa da `work/<id>/clip.json`, che scrive il render. Se manca (clip rinominata, spostata o montata prima del ticket 08) lo dice con una riga `attenzione:` e guarda tutto il quadro: rimonta la clip.
+   Una clip senza parlato o da un sorgente muto viene sempre scartata (sottotitoli e audio).
+   Scrive il Foglio di revisione `out/<id>/<id>.review.png` (esito e motivi, 10 fotogrammi, quelli subito dopo il payoff segnati PAYOFF, i tratti bocciati in rosso) e `<id>.gate.json`. Esce con `esito: ok` (codice 0) o `esito: scartata` e i motivi (codice 3). Una clip scartata non si consegna: correggi la ricetta e rimonta, al massimo 2 giri, poi si scarta.
+   **Controllo a vista**, sempre, anche con esito ok: apri il Foglio di revisione e rispondi sì o no a
+   - volto nel quadro (occhi dentro il pannello, mai tagliati);
+   - hook leggibile;
+   - logo che non copre l'azione;
+   - payoff visibile sullo schermo (fotogrammi PAYOFF);
+   - reazione che cambia nel corso della clip (non la stessa posa dall'inizio alla fine);
+   - sottotitoli giusti.
+   Basta un no e la clip si scarta, anche se il giorno finisce con zero clip.
 
 ## Ricetta minima
 ```json
