@@ -73,7 +73,7 @@ def profile_command(args):
     from pathlib import Path
 
     from content_engine.errors import EngineError
-    from content_engine.profiles import find_profile
+    from content_engine.profiles import WIDEST, find_profile
     try:
         p = find_profile(args.profile, Path.cwd())
     except EngineError as e:
@@ -81,7 +81,7 @@ def profile_command(args):
         return 1
     hexa = "#{:02X}{:02X}{:02X}".format
     if p.min_secs or p.max_secs:
-        durations = f"{p.min_secs or 7:g}–{p.max_secs or 60:g} s"
+        durations = f"{p.min_secs or WIDEST[0]:g}–{p.max_secs or WIDEST[1]:g} s"
     else:
         durations = "quella del layout (gioco 8–18 s, parlato 15–45 s)"
     handle = p.channel.get("handle") if p.channel else None

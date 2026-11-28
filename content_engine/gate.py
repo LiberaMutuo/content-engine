@@ -19,6 +19,7 @@ from content_engine.captions import STYLE_NAMES
 from content_engine.errors import ClipError
 from content_engine.geometry import CLIP_H, CLIP_W
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
+from content_engine.profiles import WIDEST
 from content_engine.recipe import GAME_LAYOUTS
 
 RATE = 10                       # frames a second read for the checks
@@ -35,8 +36,7 @@ DARK = 20                       # grey level under which a cell is dark
 LUFS_TOLERANCE = 1.0
 SILENCE_DB, MAX_SILENCE = -50, 2.0
 FPS_OK = (30, 60)
-DURATIONS = {"game": (8.0, 18.0), "talk": (15.0, 45.0), None: (7.0, 60.0)}    # CLAUDE.md, when the Profilo
-                                                                               # does not say
+DURATIONS = {"game": (8.0, 18.0), "talk": (15.0, 45.0), None: WIDEST}    # CLAUDE.md, when nobody says otherwise
 TILES, TILE = 10, 5             # frames on the sheet, Clip pixels for one sheet pixel
 AFTER_PAYOFF = 0.15             # the sheet shows the payoff just after the flash
 BY_EYE = ("volto nel quadro", "hook leggibile", "logo che non copre l'azione", "payoff visibile",
@@ -359,19 +359,16 @@ def review_sheet(result, secs, tiles, payoffs, picture, path):
 
 
 def durations(info, min_secs=None, max_secs=None):
-    """The durations the Clip may have: the arguments, else the Profilo's (from the render; a bound it leaves out
-    is the widest one, 7 or 60 s), else the rules of the layout's kind."""
+    """The durations the Clip may have. Each bound: the argument, else the Profilo's (from the render). When one of
+    them sets a bound, a bound nobody sets is the widest (7 or 60 s); when none does, the layout's kind decides."""
     profile = info.get("durations", [None, None])
-    if any(v is not None for v in profile):
-        wide = DURATIONS[None]
-        default = [wide[i] if v is None else v for i, v in enumerate(profile)]
-    else:
-        default = DURATIONS[kind(info)]
-    low = default[0] if min_secs is None else min_secs
-    high = default[1] if max_secs is None else max_secs
+    low = min_secs if min_secs is not None else profile[0]
+    high = max_secs if max_secs is not None else profile[1]
+    default = DURATIONS[None] if low is not None or high is not None else DURATIONS[kind(info)]
+    low, high = default[0] if low is None else low, default[1] if high is None else high
     if low > high:
         raise ClipError(f"durata minima {_italian(low)} s più grande della massima {_italian(high)} s: controlla "
-                        "--min e --max o le durate del profilo")
+                        "--min e --max (e le durate del profilo, se la clip ne ha uno)")
     return low, high
 
 

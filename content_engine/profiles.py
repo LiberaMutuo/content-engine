@@ -10,13 +10,15 @@ from pathlib import Path
 from content_engine.errors import ProfileError
 from content_engine.fields import Fields
 from content_engine.ids import is_valid_id
-from content_engine.overlays import BOX, LIME, RED, Brand, font_family
+from content_engine.overlays import BOX, LIME, RED, Brand, font_family, is_variable
 
 ENGINE_PROFILES = Path(__file__).resolve().parents[1] / "profiles"     # the engine's own: the made-up example
 KEYS = ("name", "language", "colors", "font", "logo", "channel", "cta", "hashtags", "paid", "min_secs", "max_secs")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 MIN_CONTRAST = 3.0          # the accent word on the white hook box, black type on the box (WCAG, large type)
+WIDEST = (7.0, 60.0)        # the durations of any Clip (Studio, Content Rewards), when a bound is left out
 HASHTAG = re.compile(r"^(#[^\s#@]+|@[^\s#@]+|[^\s#@]+\.[^\s#@]+)$")    # #tag, @account, link (twitch.tv/x)
+MIN_HIGHLIGHT = 0.12        # luminance: darker highlights vanish into the subtitles' black outline
 SEARCH_UP = 3               # profiles/ folders looked for in the Ricetta's folder and this many above it
 
 
@@ -68,7 +70,7 @@ def _colors(f):
         problems.append(f"l'accento {v['accent']} è troppo chiaro sul riquadro bianco dell'hook (contrasto "
                         f"{contrast(accent, (255, 255, 255)):.1f}, serve almeno {MIN_CONTRAST:g}): scegli un colore "
                         "più scuro")
-    if min(highlight) > 180 or max(highlight) < 90:
+    if min(highlight) > 180 or _luminance(highlight) < MIN_HIGHLIGHT:
         problems.append(f"l'evidenza {v['highlight']} si confonde con il bianco dei sottotitoli o con il loro bordo "
                         "nero: scegli un colore acceso")
     if contrast(box, (0, 0, 0)) < MIN_CONTRAST:
@@ -83,8 +85,12 @@ def _font(f):
     name = f.text("font", "Inter")
     family = font_family(name) if name.strip() else None
     if family is None:
-        raise ProfileError(f"\"font\"{f.where}: font {name!r} non trovato. Scrivi il nome della famiglia di un font "
-                           "installato (fc-list) o di uno in assets/fonts con la sua licenza, per esempio Inter o Anton")
+        raise ProfileError(f"\"font\"{f.where}: font {name!r} non trovato. Scrivi il nome della famiglia di un "
+                           "font installato (fc-list) o di uno in assets/fonts con la sua licenza, per esempio Inter o "
+                           "Anton")
+    if is_variable(family):
+        raise ProfileError(f"\"font\"{f.where}: {family} è un font variabile (un file per tutti i pesi) e uscirebbe "
+                           "sottilissimo: metti in assets/fonts i file statici del peso Black o Bold, con la licenza")
     return family
 
 
@@ -119,8 +125,10 @@ def read_profile(path):
     f = Fields(data, path.parent.resolve(), ProfileError, where)
     accent, highlight, box = _colors(f)
     min_secs, max_secs = f.number("min_secs", None, 1, 600), f.number("max_secs", None, 1, 600)
-    if min_secs is not None and max_secs is not None and min_secs > max_secs:
-        raise ProfileError(f"\"min_secs\"{where} ({min_secs:g}) è più grande di \"max_secs\" ({max_secs:g})")
+    low, high = min_secs or WIDEST[0], max_secs or WIDEST[1]      # a bound left out is the widest one
+    if low > high:
+        raise ProfileError(f"durate \"min_secs\" e \"max_secs\"{where}: la minima ({low:g} s) è più grande della "
+                           f"massima ({high:g} s; quella che manca vale {WIDEST[0]:g} o {WIDEST[1]:g} s)")
     return Profile(id=profile_id, path=path.resolve(), name=f.text("name", ""),
                    brand=Brand(accent=accent, highlight=highlight, box=box, font=_font(f)), language=f.language(),
                    logo=f.logo(), channel=f.channel() if "channel" in data else None, cta=f.text("cta", None),

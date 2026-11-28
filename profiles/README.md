@@ -6,4 +6,4 @@ Un Profilo per ogni cliente dell'agenzia o canale: `profiles/<nome>.json`, più 
 - I Profili veri si mettono qui ma **non vanno nel repository** (sono materiale del cliente: `.gitignore` li tiene fuori). Dove tenerli tra una sessione e l'altra lo decide Bogdan (ADR 0006). Il logo e il canale si usano solo con il permesso del cliente.
 - Controllo di un Profilo: `python3 -m content_engine profile <nome>`.
 
-Il motore cerca `profiles/` nella cartella della Ricetta e in quelle sopra, poi nel motore stesso.
+Il motore cerca `profiles/` nella cartella della Ricetta e fino a tre cartelle sopra, poi nel motore stesso.

@@ -15,18 +15,18 @@ Le clip di un cliente devono essere sempre riconoscibili: stessi colori, font, l
 |---|---|---|
 | `name` | testo | Chi è (per le persone; il motore usa il nome del file). |
 | `language` | codice Whisper (`it`, `en`...) | Lingua dei sottotitoli, se la Ricetta non la dice. |
-| `colors` | `{"accent": "#E62832", "highlight": "#C8FF2E", "box": "#FFD400"}` | `accent`: la parola d'accento dell'hook, l'anello dell'avatar, la parola dei sottotitoli `boxed`; contrasto di almeno 3 sul bianco del riquadro dell'hook. `highlight`: la parola evidenziata degli altri sottotitoli e dell'hook `kinetic`; un colore acceso, né quasi bianco (si confonde con i sottotitoli) né quasi nero (si confonde con il bordo). `box`: il riquadro della domanda finale e della CTA, la scritta dei cartelli; contrasto di almeno 3 con la scritta nera. |
-| `font` | `Inter` | Famiglia dell'hook e dei sottotitoli: installata (`fc-list`) o in `assets/fonts` con la sua licenza. Il nome si scrive come vuole (`inter` va bene). I sottotitoli chiedono lo stesso carattere dell'hook (per esempio "Inter Black", "Anton"), mai un grassetto finto. |
+| `colors` | `{"accent": "#E62832", "highlight": "#C8FF2E", "box": "#FFD400"}` | `accent`: la parola d'accento dell'hook, l'anello dell'avatar, la parola dei sottotitoli `boxed`; contrasto di almeno 3 sul bianco del riquadro dell'hook. `highlight`: la parola evidenziata degli altri sottotitoli e dell'hook `kinetic`; un colore acceso, né quasi bianco (si confonde con i sottotitoli) né scuro (si confonde con il bordo nero). `box`: il riquadro della domanda finale e della CTA, la scritta dei cartelli; contrasto di almeno 3 con la scritta nera. |
+| `font` | `Inter` | Famiglia dell'hook e dei sottotitoli: installata (`fc-list`) o in `assets/fonts` con la sua licenza. Il nome si scrive come vuole (`inter` va bene). I sottotitoli chiedono lo stesso carattere dell'hook (per esempio "Inter Black", "Anton"), mai un grassetto finto. I font variabili (un file per tutti i pesi, come il Montserrat di sistema) si rifiutano: uscirebbero sottilissimi; servono i file statici. |
 | `logo` | `{"file", "w", "y"}` | Come nella Ricetta; `file` relativo al Profilo. |
 | `channel` | `{"name", "handle", "avatar"}` | Il canale della scheda dell'hook `card`. |
 | `cta` | testo | Invito finale; `\n` va a capo. |
 | `hashtags` | `["#tag", "@account", "twitch.tv/canale"]` | Per il file TESTI della Consegna, senza spazi. `#ad` non si scrive: lo aggiunge la Consegna, solo se `paid`. |
 | `paid` | `false` | Campagna a pagamento: scritta AD nei primi 3 secondi (e #ad nella Consegna). |
-| `min_secs`, `max_secs` | | Durata che il Cancello accetta; se il Profilo ne dà una sola, l'altra è 7 o 60 s. Senza: 8–18 s per il gioco, 15–45 s per il parlato. |
+| `min_secs`, `max_secs` | | Durata che il Cancello accetta; se ne manca una, vale 7 o 60 s (e la finestra deve restare possibile). Senza: 8–18 s per il gioco, 15–45 s per il parlato. |
 
-- **La Ricetta vince sul Profilo** (`language`, `logo`, `channel`, `cta`): un campo scritto nella Ricetta, anche vuoto (`"cta": ""`, `"logo": null`), è suo. Fa eccezione la scritta AD. Quella la decide solo il Profilo, perché è una regola delle piattaforme e della campagna, non della singola clip: se la Ricetta dice un `ad` diverso, il motore si ferma. Senza Profilo vale ancora `ad` della Ricetta (ADR 0005).
+- **La Ricetta vince sul Profilo** (`language`, `logo`, `channel`, `cta`): un campo scritto nella Ricetta, anche vuoto o `null` (`"cta": ""`, `"logo": null`: niente CTA, niente logo), è suo. Fa eccezione la scritta AD. Quella la decide solo il Profilo, perché è una regola delle piattaforme e della campagna, non della singola clip: se la Ricetta dice un `ad` diverso, il motore si ferma. Senza Profilo vale ancora `ad` della Ricetta (ADR 0005).
 - Una `language` nel Profilo fissa la lingua della trascrizione: la Shortlist va lanciata con la stessa `--lingua`, altrimenti il render non riusa la sua trascrizione e rifà tutto.
-- Il render scrive le durate del Profilo in `work/<id>/clip.json`, dove le legge il Cancello; `gate --min/--max` vincono ancora.
+- Il render scrive le durate del Profilo in `work/<id>/clip.json`, dove le legge il Cancello. `gate --min/--max` vincono ancora; un limite che nessuno dà vale 7 o 60 s, come nel Profilo.
 - `python3 -m content_engine profile <nome>` controlla un Profilo e ne stampa il riassunto.
 
 ## Conseguenze

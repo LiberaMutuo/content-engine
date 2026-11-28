@@ -74,7 +74,8 @@ def two_clips(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.chdir(folder)
         for name in ("uno", "due"):
-            out[name] = render(load_recipe(write_recipe(recipe_dir, f"clip_{name}", profile=name)))
+            out[name] = render(load_recipe(write_recipe(recipe_dir, f"clip_{name}", profile=name,
+                                                        cards=[{"at": 4.2, "dur": 0.5, "text": "2 MINUTES LATER"}])))
     return folder, out
 
 
@@ -94,6 +95,13 @@ def test_the_cta_box_has_the_profile_colour(two_clips):
     one, two = frame(clips["uno"].clip, 3.5), frame(clips["due"].clip, 3.5)
     assert count(one, box, light_blue) > 5000 and count(one, box, yellow) == 0
     assert count(two, box, yellow) > 5000 and count(two, box, light_blue) == 0
+
+
+def test_the_time_cards_take_the_box_colour(two_clips):
+    _, clips = two_clips
+    card = (0, 1250, 1080, 1450)
+    one, two = frame(clips["uno"].clip, 4.45), frame(clips["due"].clip, 4.45)
+    assert count(one, card, light_blue) > 3000 and count(two, card, yellow) > 3000
 
 
 def test_cta_highlight_and_font_come_from_the_profile(two_clips):
@@ -133,6 +141,10 @@ def test_the_recipe_wins_over_the_profile_except_for_the_ad_line(tmp_path):
     with pytest.raises(EngineError, match="\"ad\" non valido"):
         load_recipe(write_recipe(recipe_dir, profile="uno", ad=1))
     assert load_recipe(write_recipe(recipe_dir, profile="uno", cta="")).cta == ""          # empty is the Ricetta's
+    off = load_recipe(write_recipe(recipe_dir, profile="uno", cta=None, logo=None, channel=None, ad=None))
+    assert (off.cta, off.logo, off.channel["handle"], off.ad) == ("", None, "", True)       # null: none
+    with pytest.raises(EngineError, match="\"logo\" non valido"):
+        load_recipe(write_recipe(recipe_dir, logo={"file": "../../profiles/uno/logo.png", "widht": 300}))
 
 
 def render_command(recipe, cwd):
@@ -192,12 +204,42 @@ def test_a_profile_can_write_names_its_own_way(tmp_path):
     ({"hashtags": ["#ad"]}, "#ad"),
     ({"hashtags": ["@"]}, "\"hashtags\""),
     ({"hashtags": ["@due parole"]}, "\"hashtags\""),
+    ({"colors": {"highlight": "#000080"}}, "evidenza"),
+    ({"min_secs": 61, "max_secs": None}, "durate"),
+    ({"max_secs": 5, "min_secs": None}, "durate"),
 ])
 def test_a_wrong_profile_stops_with_a_clear_message(tmp_path, change, message):
     recipe_dir = make_project(tmp_path, {"uno": {**ONE, **change}})
     with pytest.raises(EngineError, match=message) as e:
         load_recipe(write_recipe(recipe_dir, profile="uno"))
     assert "profilo uno" in str(e.value)
+
+
+def test_a_variable_font_is_refused(tmp_path):
+    from content_engine.overlays import font_family, is_variable
+    variable = next((f for f in ("Montserrat", "Roboto", "Open Sans") if font_family(f) and is_variable(f)), None)
+    if variable is None:
+        pytest.skip("nessun font variabile installato")
+    recipe_dir = make_project(tmp_path, {"uno": {**ONE, "font": variable}})
+    with pytest.raises(EngineError, match="variabile"):
+        load_recipe(write_recipe(recipe_dir, profile="uno"))
+
+
+def test_the_subtitles_say_so_when_they_cannot_reach_assets_fonts(tmp_path, monkeypatch):
+    from content_engine import overlays
+    recipe_dir = make_project(tmp_path)
+    make_video(recipe_dir / "talk.mp4", secs=5.0)
+    recipe = load_recipe(write_recipe(recipe_dir, "anton", profile="due"))
+    monkeypatch.setattr(overlays, "FONTS", Path("/percorso:con,virgole"))
+    monkeypatch.chdir(tmp_path)
+    assert any("Anton" in n for n in render(recipe).notices)
+
+
+def test_profiles_are_looked_for_near_the_recipe_only(tmp_path):
+    recipe_dir = make_project(tmp_path) / "a" / "b" / "c"
+    recipe_dir.mkdir(parents=True)
+    with pytest.raises(EngineError, match="profilo uno non trovato"):
+        load_recipe(write_recipe(recipe_dir, profile="uno"))
 
 
 def test_a_missing_profile_says_where_it_looked_and_which_exist(tmp_path):

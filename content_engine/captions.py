@@ -223,7 +223,7 @@ def note_event(note, y):
 
 
 def cue_event(text, start, end, y):
-    """The final question or the CTA: black type on a yellow box."""
+    """The final question or the CTA: black type on the Brand's box colour (yellow by default)."""
     return (4, start, end, "CTA", f"{{\\pos({W // 2},{y})\\fad(150,0)}}" + escape(text))
 
 

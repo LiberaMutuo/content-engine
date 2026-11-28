@@ -241,10 +241,12 @@ def load_recipe(path):
     f = Fields(data, base_dir)
     profile = find_profile(data["profile"], base_dir) if "profile" in data else None
     transcript = f.text("transcript", None)
-    # the Ricetta wins over its Profilo (a field it writes, even empty, is its own), except for the AD line: only
-    # the Profilo knows whether the campaign is paid
+    # the Ricetta wins over its Profilo (a field it writes, even empty or null, is its own), except for the AD line:
+    # only the Profilo knows whether the campaign is paid
 
     def own(key, read, from_profile, default):
+        if profile is not None and key in data and data[key] is None:
+            return default                                  # null: none, not the Profilo's
         return read() if key in data or profile is None else (from_profile if from_profile is not None else default)
     language = own("language", f.language, profile and profile.language, None)
     cta = own("cta", lambda: f.text("cta", ""), profile and profile.cta, "")

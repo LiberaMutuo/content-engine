@@ -44,6 +44,15 @@ def shipped(family):
     return family.lower() in _asset_fonts()
 
 
+def is_variable(family):
+    """A variable font (one file, every weight): Pillow and the subtitles renderer would both draw its thinnest."""
+    try:
+        ImageFont.truetype(_font_file(family, "Black"), 10).get_variation_names()
+        return True
+    except OSError:
+        return False
+
+
 def font_family(name):
     """The family as the font itself writes it ("inter" -> "Inter"), or None when it is neither in assets/fonts nor
     installed (fontconfig would quietly give another font)."""
@@ -55,8 +64,12 @@ def font_family(name):
 
 
 def face_name(family, weight):
-    """The full name of the face drawn for `weight` ("Inter Black", "Anton"): the subtitles ask for the same one."""
-    name, style = ImageFont.truetype(_font_file(family, weight), 10).getname()
+    """The full name of the face drawn for `weight` ("Inter Black", "Anton"): the subtitles ask for the same one.
+    Without fontconfig, the name as written ("Inter Black")."""
+    path = _font_file(family, weight)
+    if not path:
+        return f"{family} {weight}"
+    name, style = ImageFont.truetype(path, 10).getname()
     return name if style == "Regular" else f"{name} {style}"
 
 
