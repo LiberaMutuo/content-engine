@@ -12,6 +12,7 @@ import pytest
 from PIL import Image
 
 from content_engine.captions import HEADER
+from content_engine.errors import EngineError
 from content_engine.gate import BY_EYE, gate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -166,6 +167,10 @@ def test_durations_follow_the_layout_kind_or_the_command(tmp_path):
     assert gate(talk.clip, min_secs=7).ok
     game = gate(build_clip(tmp_path, "gioco", parts=((LIVELY, 19.0),), game=True, info=SPLIT))
     assert failed(game) == {"durata"} and "8–18" in game.reasons[0]
+    profile = gate(build_clip(tmp_path, "profilo", info={**SPLIT, "durations": [9, None]}))        # from the Profilo
+    assert failed(profile) == {"durata"} and "9–60" in profile.reasons[0]                      # not 9–18
+    with pytest.raises(EngineError, match="minima"):
+        gate(profile.clip, min_secs=20, max_secs=10)
 
 
 def test_without_the_render_info_the_cancello_says_so(tmp_path):

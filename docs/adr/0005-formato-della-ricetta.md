@@ -44,8 +44,9 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 | `cta`, `cta_secs` | testo, `3.0` | Invito finale (facoltativo). |
 | `cards` | `[{"at", "dur", "text", "sub", "y"}]` | Cartelli di salto temporale ("2 MINUTES LATER..."), di almeno 0,3 s. Hanno sempre il loro whoosh, come nello Studio. |
 | `fixes` | `{"PAROLA": "SOSTITUTO" o "_"}` | Correzioni dei sottotitoli, censure. `_` toglie la parola. |
-| `ad` | `false` | `true` mette "AD · PAID PARTNERSHIP" nei primi 3 secondi (`ad_y` per spostarla). In `full` la riga sale a 170 perché a 330 c'è l'hook (lo Studio lì non disegnava l'hook). |
-| `channel` | `{"name", "handle", "avatar"}` | Per lo stile `card`. Con il ticket 09 arriverà dal Profilo. |
+| `ad` | `false` | `true` mette "AD · PAID PARTNERSHIP" nei primi 3 secondi (`ad_y` per spostarla). In `full` la riga sale a 170 perché a 330 c'è l'hook (lo Studio lì non disegnava l'hook). Con un Profilo lo decide il Profilo (`paid`): un `ad` diverso è un errore. |
+| `channel` | `{"name", "handle", "avatar"}` | Per lo stile `card`. Di default dal Profilo. |
+| `profile` | nome o file `.json` | Il Profilo del cliente o del canale (ADR 0006): colori, font, logo, canale, CTA, lingua, campagna a pagamento, durate. I campi della Ricetta vincono, tranne `ad`. |
 | `voice_focus`, `game_bed` | `true`, `0.4` | Voce in primo piano e volume del resto dell'audio sotto la voce. |
 | `language`, `transcript` | | Come prima. |
 

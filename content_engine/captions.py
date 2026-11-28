@@ -6,7 +6,7 @@ import re
 
 from content_engine.geometry import CLIP_H as H, CLIP_W as W
 from content_engine import overlays
-from content_engine.overlays import breaks, is_emoji, parse_words
+from content_engine.overlays import Brand, breaks, face_name, is_emoji, parse_words
 from content_engine.timeline import Timeline
 
 CAPTION_Y = 1300
@@ -16,25 +16,37 @@ def ass_colour(rgb):
     return f"&H{b:02X}{g:02X}{r:02X}&"
 
 
-LIME, RED = ass_colour(overlays.LIME), ass_colour(overlays.RED)
+LIME = ass_colour(overlays.LIME)
 CAPTION_STYLES = ("pop", "karaoke", "clean", "boxed")
 STYLE_NAMES = {"pop": "Pop", "karaoke": "Kara", "clean": "Clean", "boxed": "Boxed"}
-HEADER = [
-    "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
-    "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
-    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
-    "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
-    "MarginR, MarginV, Encoding",
-    "Style: Pop,Inter Black,88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,9,0,5,60,60,0,1",
-    "Style: Kara,Inter Black,78,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,8,3,5,70,70,0,1",
-    "Style: Clean,Inter ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,4,5,80,80,0,1",
-    "Style: Boxed,Inter Black,54,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,5,120,120,0,1",
-    "Style: Kin,Inter Black,96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,-1,0,1,7,4,7,0,0,0,1",
-    "Style: CTA,Inter Black,62,&H00000000,&H00000000,&H0000D4FF,&H0000D4FF,0,0,0,0,100,100,0,0,3,18,0,5,90,90,0,1",
-    "Style: Ad,Inter Black,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H50000000,0,0,0,0,100,100,1,0,3,12,0,7,0,0,0,1",
-    "Style: Note,Inter ExtraBold,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,5,3,5,80,80,0,1",
-    "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+STYLE_LINES = [   # Name, font weight, then the fields after Fontname; {box} is the Brand's box colour
+    ("Pop", "Black", "88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,9,0,5,60,60,0,1"),
+    ("Kara", "Black", "78,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,8,3,5,70,70,0,1"),
+    ("Clean", "ExtraBold", "66,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,4,5,80,80,0,1"),
+    ("Boxed", "Black", "54,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,5,120,120,0,1"),
+    ("Kin", "Black", "96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,-1,0,1,7,4,7,0,0,0,1"),
+    ("CTA", "Black", "62,&H00000000,&H00000000,{box},{box},0,0,0,0,100,100,0,0,3,18,0,5,90,90,0,1"),
+    ("Ad", "Black", "42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H50000000,0,0,0,0,100,100,1,0,3,12,0,7,0,0,0,1"),
+    ("Note", "ExtraBold", "60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,5,3,5,80,80,0,1"),
 ]
+
+
+def header(brand=Brand()):
+    """The ASS header: every style asks for the face the hook is drawn with ("Inter Black", "Anton"), never a
+    synthetic bold; the final question and the CTA sit on the Brand's box colour."""
+    box = "&H00" + ass_colour(brand.box)[2:-1]
+    styles = [f"Style: {name},{face_name(brand.font, weight)}," + rest.format(box=box)
+              for name, weight, rest in STYLE_LINES]
+    return ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
+            "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+            "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+            "MarginL, MarginR, MarginV, Encoding",
+            *styles, "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+
+
+HEADER = header()
+
 PROFANITY = {"SHIT": "SH*T", "FUCK": "F*CK", "FUCKING": "F*CKING", "ASS": "A**", "BITCH": "B*TCH", "DAMN": "D*MN",
              "CAZZO": "C*ZZO", "MERDA": "M*RDA", "STRONZO": "STR*NZO", "VAFFANCULO": "VAFF*NCULO"}
 NOT_EMPHASIZED = {"THE", "AND", "THAT", "THIS", "WITH", "WHAT", "JUST", "LIKE", "HAVE", "YOURE", "THEY", "THERE",
@@ -141,8 +153,10 @@ def ass_time(t):
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
-def caption_events(style, words, cap_y, until, cuts=()):
-    """Word-by-word captions in one of CAPTION_STYLES, none from `until` on (the final question)."""
+def caption_events(style, words, cap_y, until, cuts=(), brand=Brand()):
+    """Word-by-word captions in one of CAPTION_STYLES, none from `until` on (the final question). The emphasized
+    word is in the Brand's highlight colour (accent colour on the white boxes)."""
+    highlight, accent = ass_colour(brand.highlight), ass_colour(brand.accent)
     words = [w for w in words if w[0] < until]
     max_words, max_len = CHUNKING[style]
     name, pos = STYLE_NAMES[style], f"\\pos({W // 2},{cap_y})"
@@ -150,21 +164,22 @@ def caption_events(style, words, cap_y, until, cuts=()):
     for s, e, text, tokens in chunks(words, cuts, max_words, max_len, upper=style != "clean"):
         e = min(e, until)
         if style == "pop":
-            ev.append((1, s, e, name, f"{{{pos}\\fscx90\\fscy90\\t(0,80,\\fscx100\\fscy100)}}" + emphasize(escape(text))))
+            pop = f"{{{pos}\\fscx90\\fscy90\\t(0,80,\\fscx100\\fscy100)}}"
+            ev.append((1, s, e, name, pop + emphasize(escape(text), highlight)))
         elif style == "karaoke":
             for i, (ws, _, _) in enumerate(tokens):
                 stop = tokens[i + 1][0] if i + 1 < len(tokens) else e
-                line = " ".join(f"{{\\c{LIME}}}{escape(t)}{{\\c&HFFFFFF&}}" if j == i else escape(t)
+                line = " ".join(f"{{\\c{highlight}}}{escape(t)}{{\\c&HFFFFFF&}}" if j == i else escape(t)
                                 for j, (_, _, t) in enumerate(tokens))
                 ev.append((1, ws, min(stop, until), name, f"{{{pos}}}" + line))
         elif style == "clean":
             ev.append((1, s, e, name, f"{{{pos}\\fad(60,0)}}" + escape(text).lower()))
         else:
-            ev.append((1, s, e, name, f"{{{pos}}}" + emphasize(escape(text), RED, "&H000000&")))
+            ev.append((1, s, e, name, f"{{{pos}}}" + emphasize(escape(text), accent, "&H000000&")))
     return ev
 
 
-def kinetic_events(text, until, x0=64, y0=330, x1=48, y1=176, hold=2.8, shrink=0.5):
+def kinetic_events(text, until, brand=Brand(), x0=64, y0=330, x1=48, y1=176, hold=2.8, shrink=0.5):
     """The kinetic hook: words land one by one in a big stack, then the stack shrinks into the top-left corner.
     Emoji are left out (the subtitles renderer cannot draw them)."""
     words = [("".join(c for c in w if not is_emoji(c)), a) for w, a in parse_words(text, True) if w != "\n"]
@@ -194,7 +209,7 @@ def kinetic_events(text, until, x0=64, y0=330, x1=48, y1=176, hold=2.8, shrink=0
         start = 0.08 + i * 0.16
         h_ms = int((hold - start) * 1000)
         ty = round(y1 + (y - y0) * shrink)
-        colour = f"\\c{LIME}" if acc else ""
+        colour = f"\\c{ass_colour(brand.highlight)}" if acc else ""
         tags = (f"{{\\an7\\fs{size}{colour}\\move({x0},{y},{x1},{ty},{h_ms},{h_ms + 260})"
                 f"\\fscx125\\fscy125\\t(0,130,\\fscx100\\fscy100)"
                 f"\\t({h_ms},{h_ms + 260},\\fscx{int(shrink * 100)}\\fscy{int(shrink * 100)})}}")
@@ -208,7 +223,7 @@ def note_event(note, y):
 
 
 def cue_event(text, start, end, y):
-    """The final question or the CTA: black type on a yellow box."""
+    """The final question or the CTA: black type on the Brand's box colour (yellow by default)."""
     return (4, start, end, "CTA", f"{{\\pos({W // 2},{y})\\fad(150,0)}}" + escape(text))
 
 
@@ -217,8 +232,8 @@ def ad_event(y, secs=3.0):
     return (6, 0.0, secs, "Ad", f"{{\\pos(44,{y})\\fad(0,200)}}AD · PAID PARTNERSHIP")
 
 
-def write_ass(path, events):
-    lines = list(HEADER)
+def write_ass(path, events, brand=Brand()):
+    lines = header(brand)
     for layer, s, e, style, text in sorted(events, key=lambda ev: (ev[1], ev[0])):
         if e > s:
             lines.append(f"Dialogue: {layer},{ass_time(s)},{ass_time(e)},{style},,0,0,0,,{text}")

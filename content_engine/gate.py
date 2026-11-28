@@ -19,6 +19,7 @@ from content_engine.captions import STYLE_NAMES
 from content_engine.errors import ClipError
 from content_engine.geometry import CLIP_H, CLIP_W
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
+from content_engine.profiles import WIDEST
 from content_engine.recipe import GAME_LAYOUTS
 
 RATE = 10                       # frames a second read for the checks
@@ -35,7 +36,7 @@ DARK = 20                       # grey level under which a cell is dark
 LUFS_TOLERANCE = 1.0
 SILENCE_DB, MAX_SILENCE = -50, 2.0
 FPS_OK = (30, 60)
-DURATIONS = {"game": (8.0, 18.0), "talk": (15.0, 45.0), None: (7.0, 60.0)}    # CLAUDE.md, until the Profili
+DURATIONS = {"game": (8.0, 18.0), "talk": (15.0, 45.0), None: WIDEST}    # CLAUDE.md, when nobody says otherwise
 TILES, TILE = 10, 5             # frames on the sheet, Clip pixels for one sheet pixel
 AFTER_PAYOFF = 0.15             # the sheet shows the payoff just after the flash
 BY_EYE = ("volto nel quadro", "hook leggibile", "logo che non copre l'azione", "payoff visibile",
@@ -113,7 +114,10 @@ def clip_info(clip):
     flashes = info.get("flashes") if isinstance(info.get("flashes"), list) else []
     flashes = [f for f in flashes if isinstance(f, list) and len(_numbers(f)) == 2]
     texts = info.get("texts") if isinstance(info.get("texts"), list) else []
-    return {"layout": info.get("layout") if isinstance(info.get("layout"), str) else None,
+    durations = info.get("durations") if isinstance(info.get("durations"), list) else []
+    durations = [d if isinstance(d, (int, float)) and d > 0 else None for d in durations[:2]] if len(durations) == 2 \
+        else [None, None]
+    return {"layout": info.get("layout") if isinstance(info.get("layout"), str) else None, "durations": durations,
             "panel": _numbers(info.get("panel")), "payoffs": _numbers(info.get("payoffs")),
             "flashes": [tuple(_numbers(f)) for f in flashes],
             "texts": tuple(tuple(_numbers(t)) for t in texts if isinstance(t, list) and len(_numbers(t)) == 2)}
@@ -354,9 +358,24 @@ def review_sheet(result, secs, tiles, payoffs, picture, path):
     return path
 
 
+def durations(info, min_secs=None, max_secs=None):
+    """The durations the Clip may have. Each bound: the argument, else the Profilo's (from the render). When one of
+    them sets a bound, a bound nobody sets is the widest (7 or 60 s); when none does, the layout's kind decides."""
+    profile = info.get("durations", [None, None])
+    low = min_secs if min_secs is not None else profile[0]
+    high = max_secs if max_secs is not None else profile[1]
+    default = DURATIONS[None] if low is not None or high is not None else DURATIONS[kind(info)]
+    low, high = default[0] if low is None else low, default[1] if high is None else high
+    if low > high:
+        raise ClipError(f"durata minima {_italian(low)} s più grande della massima {_italian(high)} s: controlla "
+                        "--min e --max (e le durate del profilo, se la clip ne ha uno)")
+    return low, high
+
+
 def gate(clip, min_secs=None, max_secs=None):
     """Every check on `clip` (out/<id>/<id>.mp4, made by the render), the Foglio di revisione (<id>.review.png)
-    and the verdict with its reasons (<id>.gate.json). Durations default to the rules of the layout's kind."""
+    and the verdict with its reasons (<id>.gate.json). Durations: the arguments, else the Profilo's (from the
+    render), else the rules of the layout's kind."""
     clip = Path(clip).resolve()
     if not clip.is_file():
         raise ClipError(f"non trovo la clip {clip}: dai il file montato dal render, out/<id>/<id>.mp4")
@@ -368,15 +387,14 @@ def gate(clip, min_secs=None, max_secs=None):
     notices = [] if kind(info) else [
         f"non trovo work/{clip.stem}/clip.json: guardo tutto il quadro come per il parlato e la durata 7–60 s; "
         "in una clip di gioco i testi possono nascondere un gioco fermo. Rimonta la clip con il render"]
-    default_min, default_max = DURATIONS[kind(info)]
+    min_secs, max_secs = durations(info, min_secs, max_secs)
     picture = picture_of(info)
     if kind(info) == "game" and picture.share != GAME_SHARE:
         notices.append(f"il pannello gioco in work/{clip.stem}/clip.json non si legge: guardo tutto il quadro come "
                        "per il parlato. Rimonta la clip con il render")
     frames = skip_flashes(read_frames(clip, picture), info.get("flashes", []))
     checks = [format_check(clip),
-              duration_check(secs, default_min if min_secs is None else min_secs,
-                             default_max if max_secs is None else max_secs),
+              duration_check(secs, min_secs, max_secs),
               *picture_checks(frames, picture), captions_check(clip), audio_check(clip, s.audio is not None, secs)]
     payoffs = info.get("payoffs", [])
     tiles = tile_times(secs, payoffs)

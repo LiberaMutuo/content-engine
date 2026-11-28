@@ -69,6 +69,32 @@ def gate_command(args):
     return 0 if result.ok else GATE_DISCARDED
 
 
+def profile_command(args):
+    from pathlib import Path
+
+    from content_engine.errors import EngineError
+    from content_engine.profiles import WIDEST, find_profile
+    try:
+        p = find_profile(args.profile, Path.cwd())
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    hexa = "#{:02X}{:02X}{:02X}".format
+    if p.min_secs or p.max_secs:
+        durations = f"{p.min_secs or WIDEST[0]:g}–{p.max_secs or WIDEST[1]:g} s"
+    else:
+        durations = "quella del layout (gioco 8–18 s, parlato 15–45 s)"
+    handle = p.channel.get("handle") if p.channel else None
+    cta = (p.cta or "-").replace("\n", " / ")
+    print(f"profilo {p.id} ok: {p.path}")
+    print(f"  nome: {p.name or '-'} · lingua: {p.language or 'rilevata'} · a pagamento: {'sì' if p.paid else 'no'}")
+    print(f"  colori: accento {hexa(*p.brand.accent)}, evidenza {hexa(*p.brand.highlight)}, riquadro "
+          f"{hexa(*p.brand.box)} · font: {p.brand.font}")
+    print(f"  logo: {p.logo['file'] if p.logo else '-'} · canale: {handle or '-'}")
+    print(f"  cta: {cta} · hashtag: {' '.join(p.hashtags) or '-'} · durata: {durations}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m content_engine",
                                  description="Strumenti di creazione contenuti di Bogdan.")
@@ -89,6 +115,9 @@ def main(argv=None):
                    help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
     p.set_defaults(run=shortlist_command)
+    p = sub.add_parser("profile", help="controlla un Profilo cliente o canale (profiles/<nome>.json)")
+    p.add_argument("profile", help="il nome del profilo o il suo file .json")
+    p.set_defaults(run=profile_command)
     p = sub.add_parser("gate", help="il Cancello: controlla una clip montata e scrive il Foglio di revisione")
     p.add_argument("clip", help="la clip, out/<id>/<id>.mp4")
     p.add_argument("--min", dest="min_secs", type=float,
