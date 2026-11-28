@@ -60,7 +60,9 @@ def parse_words(text, upper):
         for raw in line.replace("\ufe0f", "").replace("\u200d", "").split():
             bare = "".join(c for c in raw if not is_emoji(c)).rstrip("!?.,'")
             acc = len(bare) > 2 and bare.startswith("*") and bare.endswith("*")
-            word = raw.replace("*", "")
+            # the accent's two asterisks go; an asterisk inside a word stays (a censored F*CK)
+            word = raw[1:].replace("*", "", 1) if acc else raw
+            word = word if word.strip("*") else ""
             if word:
                 out.append((word.upper() if upper else word, acc))
     return out

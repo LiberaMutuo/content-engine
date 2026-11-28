@@ -59,3 +59,9 @@ def test_the_kinetic_hook_keeps_a_word_that_carries_an_emoji():
     from content_engine.captions import kinetic_events
     texts = [e[4] for e in kinetic_events("he *crashed*💀 twice", until=3.0)]
     assert any(t.endswith("CRASHED") and "\\c&H2EFFC8&" in t for t in texts)
+
+
+def test_a_censored_word_keeps_its_asterisk_and_is_not_an_accent():
+    from content_engine.overlays import parse_words
+    assert parse_words("WHAT THE F*CK *HAPPENED*", True) == [("WHAT", False), ("THE", False), ("F*CK", False),
+                                                              ("HAPPENED", True)]

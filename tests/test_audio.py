@@ -29,12 +29,12 @@ def window(x, a, b):
     return x[int(a * SR):int(b * SR)]
 
 
-def silence_then_speech(path):
-    """3 s of silence, then 7 s of speech (the espeak fixture)."""
+def silence_then_speech(path, gain_db=0):
+    """3 s of silence, then 7 s of speech (the espeak fixture), `gain_db` louder or quieter."""
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=3",
                     "-i", str(FIXTURES / "speech_en.opus"), "-filter_complex",
-                    "[1:a]aresample=48000,aformat=channel_layouts=stereo[s];[0:a][s]concat=n=2:v=0:a=1[a]",
-                    "-map", "[a]", "-c:a", "pcm_s16le", str(path)], check=True)
+                    f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={gain_db}dB[s];"
+                    "[0:a][s]concat=n=2:v=0:a=1[a]", "-map", "[a]", "-c:a", "pcm_s16le", str(path)], check=True)
     return path
 
 
@@ -67,8 +67,9 @@ def test_loud_game_noise_does_not_push_the_effects_down_only_the_voice_does(tmp_
     assert under_voice < -4.0, under_voice
 
 
-def test_effects_go_down_while_someone_talks(tmp_path):
-    src = silence_then_speech(tmp_path / "src.wav")
+@pytest.mark.parametrize("gain_db", [0, -12])          # -12 dB: a quiet microphone
+def test_effects_go_down_while_someone_talks(tmp_path, gain_db):
+    src = silence_then_speech(tmp_path / "src.wav", gain_db)
     timeline = Timeline([[0.0, 10.0]])
     inputs = [(src, 0.0, 0.0, 10.0)]
     hits = [sfx.Sound("boom", 1.0, 0.85), sfx.Sound("boom", 5.0, 0.85)]     # no voice / voice
@@ -76,7 +77,7 @@ def test_effects_go_down_while_someone_talks(tmp_path):
     audio.mix(inputs, timeline, tmp_path / "without.wav")
     effects = decode(tmp_path / "with.wav") - decode(tmp_path / "without.wav")
     alone, under_voice = db(window(effects, 1.0, 1.6)), db(window(effects, 5.0, 5.6))
-    assert alone - under_voice >= 4.0, (alone, under_voice)
+    assert alone - under_voice >= 6.0, (alone, under_voice)
 
 
 def momentary(path):

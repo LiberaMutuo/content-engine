@@ -32,7 +32,8 @@ def places(recipe):
         p = Places(hook_y=seam, cap_y=min(seam + 420, 1800), cue_y=seam, note_y=490, logo_y=176, ad_y=330)
     elif r.layout == "facefirst":
         seam = r.seam or 820
-        p = Places(hook_y=seam, cap_y=1390, cue_y=seam, note_y=1180, logo_y=None, ad_y=330)
+        p = Places(hook_y=seam, cap_y=min(seam + 570, 1800), cue_y=seam, note_y=min(seam + 360, 1700), logo_y=None,
+                   ad_y=330)
     elif r.layout == "letter":
         p = Places(hook_y=380, cap_y=r.letter_y + r.letter_h - 170, cue_y=r.letter_y + r.letter_h // 2, note_y=1180,
                    logo_y=r.letter_y - 160, ad_y=170)
@@ -178,13 +179,14 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
         g.add(f"{order}vstack,drawbox=x=0:y={seam - 3}:w={W}:h=6:color=black:t=fill[base]")
     elif r.layout == "letter":
         top, gh = r.letter_y, r.letter_h
-        if r.pip:
+        inset = r.pip is not None
+        if inset:
             g.add("[joined]split=2[gs][fs]")
-        g.add(panel("gs" if r.pip else "joined", "gp", crop_box(src_w, src_h, W / gh, r.zoom, r.game_cx), W, gh,
+        g.add(panel("gs" if inset else "joined", "gp", crop_box(src_w, src_h, W / gh, r.zoom, r.game_cx), W, gh,
                     zoom_game, shake, enhance="clean" if clean else "sharp", extra=r.game_eq))
-        last = "lt" if r.pip else "base"
+        last = "lt" if inset else "base"
         g.add(f"color=c=0x0a0a0c:s={W}x{H}:r={g.fps}:d={g.duration:.3f}[page];[page][gp]overlay=0:{top}[{last}]")
-        if r.pip:
+        if inset:
             p = {"size": 330, "x": 36, "y": top + 24, **r.pip}
             pip("lt", "base", p["size"], p["x"], p["y"])
     else:
@@ -238,7 +240,7 @@ def decorate(g, recipe, place, hide_at, payoffs, ass_name):
     if r.logo:
         logo, out = g.image(r.logo["file"]), g.label("lg")
         x = W - 48 - place.logo_w if place.logo_right else (W - place.logo_w) // 2
-        y = place.logo_y if place.logo_y is not None else (hook_bottom + 22 if hook_bottom else 860)
+        y = place.logo_y if place.logo_y is not None else (hook_bottom + 22 if hook_bottom else place.hook_y + 40)
         g.add(f"[{logo}]scale={place.logo_w}:-1[{out}a];[{g.current}][{out}a]overlay={x}:{y}[{out}]")
         g.current = out
     if "flash" in r.fx and payoffs:

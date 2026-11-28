@@ -36,7 +36,7 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 | `letter_y`, `letter_h`, `pip` | `650`, `940`, nessuno | Pannello di `letter` e riquadro webcam `{"size", "x", "y"}`. In `full` il riquadro c'è sempre. |
 | `fps` | 30 o 60 | Di default 60 per i layout di gioco con sorgente a 50 fps o più, altrimenti 30. |
 | `logo` | `{"file", "w", "y"}` | Logo della campagna (`file` relativo alla Ricetta). Largo 560 come nello Studio (`full`: 360, a destra). In `facefirst` va sotto l'hook. |
-| `beats` | `{"punch": [[a, b]], "payoff": [t]}` | Punch-in sulle reazioni, istanti del payoff. |
+| `beats` | `{"punch": [[a, b]], "payoff": [t]}` | Punch-in sulle reazioni, istanti del payoff. Un beat sull'ultimo istante di un segmento non si vede: il render lo segnala come fuori dai segmenti. |
 | `fx` | `punch`, `shake`, `flash`, `drift` | Effetti visivi sui beats. `drift` stringe piano il quadro (6% su tutta la clip). Un punch che attraversa un taglio ha un solo suono. |
 | `sfx` | `none` (default), `light`, `meme`, `cinematic` | Pacchetti di effetti sonori **nostri**, sintetizzati dal motore. |
 | `notes` | `[{"from", "to", "text", "y"}]` | Racconto nostro, in minuscolo. `\n` va a capo. |
@@ -60,7 +60,7 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 **Validazione:**
 - Ogni campo è controllato all'apertura della Ricetta, con un messaggio in italiano.
 - I campi che il motore non conosce compaiono come avviso (`campo della ricetta non usato`). Tra questi ci sono i campi solo dello Studio: `variants`, `hooks`, `words`, `campaign`, `overlay`.
-- Un `null` vale come il default solo nei campi che di default sono vuoti. Negli altri campi è un errore.
+- Un `null` vale come il default nei campi che di default sono vuoti o dipendono dal layout o dallo stile (`hook_upper`, `seam`, `fps`, `enhance`, `face`, `logo`, `ask`, `pip`). Negli altri campi è un errore.
 - Le scelte che violano le regole di montaggio non fermano il render, ma diventano avvisi:
   - hook oltre 8 parole o con più di un accento;
   - parlato dentro un segmento accelerato;

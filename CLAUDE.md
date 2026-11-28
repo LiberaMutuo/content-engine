@@ -21,7 +21,7 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 ## Comandi
 - Preparazione di una sessione nuova: `./setup.sh` (aggiungi `--blender` solo se serve Blender: scarica ~400 MB).
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
-- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con hook e sottotitoli). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
+- Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con sottotitoli, Note, Domanda finale e hook kinetic; l'hook box o card è disegnato nel video). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
 - Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
 
 ## Procedura: dal video lungo alle clip

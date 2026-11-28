@@ -12,7 +12,7 @@ CARD_LEVEL = 0.06        # the stream under a time-skip card
 DUCK = "sidechaincompress=threshold=0.05:ratio=5:attack=8:release=250"
 # what the effects listen to before ducking: the voice alone (the speech model with nothing of the rest), so a
 # loud game does not bury a payoff, only someone talking does
-VOICE_KEY = "highpass=f=90,arnndn=m='{model}':mix=1"
+VOICE_KEY = "highpass=f=90,arnndn=m='{model}':mix=1,speechnorm=e=6:r=0.0005:l=1"   # levelled: a quiet mic counts
 VOICE = ("highpass=f=90,arnndn=m='{model}':mix=0.75,equalizer=f=3000:t=q:w=1.2:g=3,equalizer=f=250:t=q:w=1:g=-2,"
          "acompressor=threshold=0.05:ratio=4:attack=5:release=150:makeup=2,speechnorm=e=6:r=0.0005:l=1")
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"

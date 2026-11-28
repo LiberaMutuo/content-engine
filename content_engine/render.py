@@ -14,6 +14,7 @@ from content_engine.captions import (ad_event, caption_events, clean_words, cue_
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
 from content_engine.layouts import Graph, decorate, find_webcam, game_picture, places, talk_picture
+from content_engine.overlays import parse_words
 from content_engine.recipe import GAME_LAYOUTS
 from content_engine.media import frame_size, streams
 from content_engine.sources import DEFAULT_MARGIN, NOT_MEASURED, open_source
@@ -272,10 +273,10 @@ def beats_on_clip(timeline, beats, punch):
 def _advice(recipe, words, timeline, payoffs, missed):
     """Choices that break the editing rules without breaking the Clip: said, not refused."""
     out = []
-    hook_words = [w for w in recipe.hook.replace("*", " ").split() if any(c.isalnum() for c in w)]
-    if len(hook_words) > 8:
-        out.append(f"hook di {len(hook_words)} parole: le regole dicono al massimo 8 parole")
-    if recipe.hook.count("*") > 2:
+    hook = [(w, a) for w, a in parse_words(recipe.hook, False) if any(c.isalnum() for c in w)]
+    if len(hook) > 8:
+        out.append(f"hook di {len(hook)} parole: le regole dicono al massimo 8 parole")
+    if sum(a for _, a in hook) > 1:
         out.append("hook con più di una parola d'accento: ne va una sola tra *asterischi*")
     for p in timeline.pieces:
         if p.speed != 1.0 and any(p.at <= w[0] < p.at + p.length for w in words):

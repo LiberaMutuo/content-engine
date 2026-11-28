@@ -327,7 +327,7 @@ def load_recipe(path):
     cta = f.text("cta", "")
     layout = _layout(f)
     letter_y, letter_h = f.number("letter_y", 650, 0, 1900, integer=True), f.number("letter_h", 940, 200, 1920, integer=True)
-    if letter_y + letter_h > 1920:
+    if layout == "letter" and letter_y + letter_h > 1920:
         raise RecipeError(f"\"letter_y\" + \"letter_h\" = {letter_y + letter_h}: il pannello del gioco esce dal "
                           "fotogramma (alto 1920)")
     game_eq = f.text("game_eq", None)

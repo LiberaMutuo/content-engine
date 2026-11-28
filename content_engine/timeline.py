@@ -24,7 +24,7 @@ def _speed(segment):
         return 1.0
     s = segment[2]
     if isinstance(s, bool) or not isinstance(s, (int, float)) or not MIN_SPEED <= s <= MAX_SPEED:
-        raise RecipeError(f"velocità non valida nel segmento {segment!r}: va da {MIN_SPEED:g} a {MAX_SPEED:g} "
+        raise RecipeError(f"velocità non valida nel segmento {segment!r}: va da 1,0 a 1,6 "
                           "(la terza cifra accelera i tratti senza parlato; sopra 1,6 la voce suona falsa)")
     return float(s)
 
@@ -49,15 +49,9 @@ class Timeline:
         return [round(p.at, 3) for p in self.pieces[1:]]
 
     def to_clip(self, t):
-        """Every Clip second that shows Sorgente second `t` (none, one, or more when Segmenti repeat). The last
-        second of a Segmento counts; where two Segmenti follow each other in the Sorgente it is one moment."""
-        out = []
-        for p in self.pieces:
-            if p.start <= t <= p.end:
-                at = p.at + (t - p.start) / p.speed
-                if not any(abs(at - o) < 1e-6 for o in out):
-                    out.append(at)
-        return out
+        """Every Clip second that shows Sorgente second `t` (none, one, or more when Segmenti repeat). The very
+        end of a Segmento is not shown: a beat there would fall after the last frame or on the next cut."""
+        return [p.at + (t - p.start) / p.speed for p in self.pieces if p.start <= t < p.end]
 
     def from_unsped(self, t):
         """A second of the Segmenti joined at normal speed (as face detection reads them) in the Clip."""
@@ -80,14 +74,18 @@ class Timeline:
 
     def words(self, words, min_inside=0.5):
         """Trascrizione words [start, end, text] in Clip seconds. A word enters a Segmento when at least
-        `min_inside` of it falls inside (exactly half: the Segmento where it starts); it is clamped to it."""
+        `min_inside` of it falls inside; a word cut exactly in half between two Segmenti that follow each other
+        in the Sorgente goes to the first one only. It is clamped to its Segmento."""
         out = []
-        for p in self.pieces:
+        for i, p in enumerate(self.pieces):
+            prev = self.pieces[i - 1] if i else None
+            follows = prev is not None and abs(prev.end - p.start) < 1e-9
             for s, e, text in words:
                 inside, length = min(e, p.end) - max(s, p.start), e - s
                 half = length > 0 and abs(inside - min_inside * length) < 1e-9
-                if (length <= 0 and p.start <= s <= p.end) or (length > 0 and inside > min_inside * length
-                                                                  and not half) or (half and p.start <= s < p.end):
+                taken_before = half and s < p.start and follows and prev.start <= s
+                if (length <= 0 and p.start <= s <= p.end) or (length > 0 and inside >= min_inside * length
+                                                                  and not taken_before):
                     out.append([round(p.at + (max(s, p.start) - p.start) / p.speed, 3),
                                 round(p.at + (min(e, p.end) - p.start) / p.speed, 3), text])
         return out

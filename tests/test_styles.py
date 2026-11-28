@@ -263,6 +263,20 @@ def test_letter_without_a_webcam_needs_no_face(tmp_path):
     assert is_dark(at(img, 1040, 620)) and is_blue(at(img, 700, 1100))
 
 
+def test_an_empty_inset_in_letter_is_the_default_inset(tmp_path):
+    make_game_video(tmp_path / "game.mp4", secs=2.0)
+    result = run(tmp_path, layout="letter", face=FACE, pip={}, segments=[[0.0, 2.0]])
+    assert is_orange(at(frame(result.clip, 1.0), 201, 839))
+
+
+def test_facefirst_places_follow_a_custom_seam():
+    from content_engine.layouts import places
+    from content_engine.recipe import Recipe
+    p = places(Recipe(id="x", source="x", base_dir=Path("."), rights="proprio", segments=[[0, 1]], layout="facefirst",
+                      seam=1100))
+    assert p.hook_y == 1100 and p.cue_y == 1100 and p.cap_y > 1100 + 300 and p.cap_y <= 1800
+
+
 def test_facefirst_puts_the_webcam_on_top_and_the_game_below(tmp_path):
     make_game_video(tmp_path / "game.mp4", secs=2.0)
     result = run(tmp_path, layout="facefirst", face=FACE, segments=[[0.0, 2.0]])
@@ -288,6 +302,8 @@ def test_a_talk_clip_takes_the_card_hook_clean_captions_and_every_effect(tmp_pat
     ({"segments": [[0.0, 2.0], [2.0, 4.0, 1.5]]}, "accelerat"),
     ({"beats": {"payoff": [2.6]}, "fx": ["flash"]}, "payoff"),
     ({"beats": {"payoff": [9.0]}}, "fuori"),
+    ({"beats": {"payoff": [4.0]}}, "fuori"),
+    ({"hook": "WHAT THE F*CK *HAPPENED* \\N TODAY ONE TWO THREE FOUR FIVE SIX"}, "11 parole"),
     ({"ad": True, "rights": "proprio"}, "AD"),
 ])
 def test_doubtful_choices_are_reported_to_bogdan(tmp_path, fields, words):
@@ -334,6 +350,19 @@ def test_a_wrong_style_field_is_a_plain_error(tmp_path, fields, words):
     (tmp_path / "r.json").write_text(json.dumps(recipe))
     with pytest.raises(RecipeError, match=words):
         load_recipe(tmp_path / "r.json")
+
+
+def test_the_letter_panel_size_is_checked_only_for_letter(tmp_path):
+    recipe = {"id": "s", "source": "game.mp4", "rights": "campagna", "segments": [[0.0, 2.0]], "layout": "split",
+              "letter_h": 1300}
+    (tmp_path / "r.json").write_text(json.dumps(recipe))
+    assert load_recipe(tmp_path / "r.json").layout == "split"
+
+
+def test_a_single_accent_with_a_censored_word_is_not_reported(tmp_path):
+    make_game_video(tmp_path / "game.mp4", secs=2.0)
+    result = run(tmp_path, segments=[[0.0, 2.0]], hook="WHAT THE F*CK *HAPPENED*")
+    assert not any("accento" in n for n in result.notices)
 
 
 def test_studio_only_fields_are_reported_not_silently_used(tmp_path):
