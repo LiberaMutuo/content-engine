@@ -66,7 +66,7 @@ Finché non arriva il comando unico `remake` (ticket 10) si fa in quattro passi.
    - un cambio d'immagine almeno ogni ~3 s (uno zoom lento su un'immagine ferma non conta);
    - sottotitoli presenti;
    - audio a -14 ± 1 LUFS, picco sotto -1 dBTP, nessun silenzio oltre 2 s.
-   Nei layout di gioco guarda solo il Pannello gioco: i testi sopra non nascondono un gioco fermo. Lo sa da `work/<id>/clip.json`, che scrive il render. Se manca (clip rinominata, spostata o montata prima del ticket 08) lo dice con una riga `attenzione:` e guarda tutto il quadro: rimonta la clip.
+   Nei layout di gioco guarda solo il Pannello gioco; in tutti i layout lascia fuori le righe dei testi (hook, sottotitoli, note, domanda, logo): un testo non nasconde mai un'immagine ferma o buia. Lo sa da `work/<id>/clip.json`, che scrive il render. Se manca (clip rinominata, spostata o montata prima del ticket 08) lo dice con una riga `attenzione:` e guarda tutto il quadro: rimonta la clip.
    Una clip senza parlato o da un sorgente muto viene sempre scartata (sottotitoli e audio).
    Scrive il Foglio di revisione `out/<id>/<id>.review.png` (esito e motivi, 10 fotogrammi, quelli subito dopo il payoff segnati PAYOFF, i tratti bocciati in rosso) e `<id>.gate.json`. Esce con `esito: ok` (codice 0) o `esito: scartata` e i motivi (codice 3). Una clip scartata non si consegna: correggi la ricetta e rimonta, al massimo 2 giri, poi si scarta.
    **Controllo a vista**, sempre, anche con esito ok: apri il Foglio di revisione e rispondi sì o no a

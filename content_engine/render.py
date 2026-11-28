@@ -12,7 +12,8 @@ from content_engine.captions import (ad_event, caption_events, clean_words, cue_
                                      write_ass)
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
-from content_engine.layouts import FLASH_SECS, Graph, decorate, find_webcam, game_picture, places, talk_picture
+from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, game_picture,
+                                    places, talk_picture)
 from content_engine.overlays import parse_words
 from content_engine.recipe import GAME_LAYOUTS
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
@@ -374,9 +375,10 @@ def render(recipe, margin=DEFAULT_MARGIN):
     finally:
         master.unlink(missing_ok=True)
         mix.unlink(missing_ok=True)
-    # for the Cancello: where the game panel is, when the payoffs land and when the flash brightens the picture
+    # for the Cancello: where the game panel is, when the payoffs land and the flash brightens the picture,
+    # where the texts are
     flashes = [[round(p, 3), round(p + FLASH_SECS, 3)] for p in payoffs] if "flash" in recipe.fx else []
     (work_dir / "clip.json").write_text(json.dumps({
         "layout": recipe.layout, "panel": list(place.panel), "payoffs": [round(p, 3) for p in payoffs],
-        "flashes": flashes}), encoding="utf-8")
+        "flashes": flashes, "texts": [list(rows) for rows in covered_rows(recipe, place)]}), encoding="utf-8")
     return Rendered(clip=clip, notices=notices)

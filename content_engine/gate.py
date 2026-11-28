@@ -24,6 +24,7 @@ from content_engine.recipe import GAME_LAYOUTS
 RATE = 10                       # frames a second read for the checks
 SMALL = 8                       # Clip pixels for one pixel of those frames (135 x 240)
 CELL = 15                       # cell side, in small pixels (120 Clip pixels)
+MIN_CELLS = 6                   # fewer cells left free of texts than this: all of them count
 GAME_SHARE = 0.5                # most of the game panel has to move or be lit
 TALK_SHARE = 0.1                # any real part of a talk frame (a person talking moves little of it)
 MAX_STILL = 2.0                 # seconds of dark or frozen picture allowed
@@ -69,14 +70,22 @@ class GateResult:
 
 @dataclass(frozen=True)
 class Picture:
-    """The part of the Clip the picture checks watch (x0, y0, x1, y1 in Clip pixels) and the share of it that has
-    to move, change or be lit for the whole to count as moving, changed or lit."""
+    """The part of the Clip the picture checks watch (x0, y0, x1, y1 in Clip pixels), the share of it that has
+    to move, change or be lit for the whole to count as moving, changed or lit, and the rows covered by the
+    engine's texts (y0, y1): their cells are left out, so a hook or a subtitle is never the picture."""
     box: tuple
     share: float
+    texts: tuple = ()
 
-    def stat(self, per_cell):
-        """(frames, cells) -> (frames,): the value that `share` of the cells reach."""
-        return np.percentile(per_cell, 100 * (1 - self.share), axis=1)
+    def stat(self, grid):
+        """(frames, rows, cols) of cells -> (frames,): the value that `share` of the free cells reach."""
+        n, rows, cols = grid.shape
+        side, top = CELL * SMALL, self.box[1] // SMALL * SMALL
+        free = [not any(a < top + (i + 1) * side and b > top + i * side for a, b in self.texts) for i in range(rows)]
+        keep = np.repeat(free, cols)
+        if keep.sum() < MIN_CELLS:
+            keep[:] = True
+        return np.percentile(grid.reshape(n, -1)[:, keep], 100 * (1 - self.share), axis=1)
 
 
 def _italian(n, digits=1):
@@ -103,9 +112,11 @@ def clip_info(clip):
         return {}
     flashes = info.get("flashes") if isinstance(info.get("flashes"), list) else []
     flashes = [f for f in flashes if isinstance(f, list) and len(_numbers(f)) == 2]
+    texts = info.get("texts") if isinstance(info.get("texts"), list) else []
     return {"layout": info.get("layout") if isinstance(info.get("layout"), str) else None,
             "panel": _numbers(info.get("panel")), "payoffs": _numbers(info.get("payoffs")),
-            "flashes": [tuple(_numbers(f)) for f in flashes]}
+            "flashes": [tuple(_numbers(f)) for f in flashes],
+            "texts": tuple(tuple(_numbers(t)) for t in texts if isinstance(t, list) and len(_numbers(t)) == 2)}
 
 
 def kind(info):
@@ -114,14 +125,14 @@ def kind(info):
 
 
 def picture_of(info):
-    """What to watch: the game panel in the game layouts, the whole frame in the others."""
-    box = info.get("panel", [])
-    if kind(info) == "game" and len(box) == 4:
+    """What to watch: the game panel in the game layouts, the whole frame in the others, without the texts."""
+    box, texts = info.get("panel", []), info.get("texts", ())
+    if kind(info) == "game" and len(box) == 4 and all(abs(v) < 10 * CLIP_H for v in box):
         x0, y0, x1, y1 = (int(v) for v in box)
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(CLIP_W, x1), min(CLIP_H, y1)
         if min(x1 - x0, y1 - y0) >= 2 * CELL * SMALL:
-            return Picture((x0, y0, x1, y1), GAME_SHARE)
-    return Picture((0, 0, CLIP_W, CLIP_H), TALK_SHARE)
+            return Picture((x0, y0, x1, y1), GAME_SHARE, texts)
+    return Picture((0, 0, CLIP_W, CLIP_H), TALK_SHARE, texts)
 
 
 def read_frames(clip, picture):
@@ -151,10 +162,10 @@ def skip_flashes(frames, flashes):
 
 
 def _cells(a):
-    """Mean of every CELL x CELL square: (frames, cells)."""
+    """Mean of every CELL x CELL square: (frames, rows, cols)."""
     n, h, w = a.shape
     a = a[:, :h // CELL * CELL, :w // CELL * CELL]
-    return a.reshape(n, h // CELL, CELL, w // CELL, CELL).mean(axis=(2, 4)).reshape(n, -1)
+    return a.reshape(n, h // CELL, CELL, w // CELL, CELL).mean(axis=(2, 4))
 
 
 def motion(picture, a, b):
@@ -359,6 +370,9 @@ def gate(clip, min_secs=None, max_secs=None):
         "in una clip di gioco i testi possono nascondere un gioco fermo. Rimonta la clip con il render"]
     default_min, default_max = DURATIONS[kind(info)]
     picture = picture_of(info)
+    if kind(info) == "game" and picture.share != GAME_SHARE:
+        notices.append(f"il pannello gioco in work/{clip.stem}/clip.json non si legge: guardo tutto il quadro come "
+                       "per il parlato. Rimonta la clip con il render")
     frames = skip_flashes(read_frames(clip, picture), info.get("flashes", []))
     checks = [format_check(clip),
               duration_check(secs, default_min if min_secs is None else min_secs,

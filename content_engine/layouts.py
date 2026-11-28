@@ -59,6 +59,25 @@ def places(recipe):
     return p
 
 
+def covered_rows(recipe, place):
+    """The rows of the Clip (y0, y1) where the engine draws texts over the picture: hook, subtitles, notes, final
+    question or CTA, AD line, logo. Generous: the Cancello leaves them out when it looks at the picture."""
+    r, p = recipe, place
+    rows = [(p.cap_y - 130, p.cap_y + 130)]
+    if r.hook:
+        rows.append((p.hook_y - 200, p.hook_y + 200))
+    if r.notes:
+        rows.append((p.note_y - 100, p.note_y + 100))
+    if r.ask or r.cta:
+        rows.append((p.cue_y - 150, p.cue_y + 150))
+    if r.ad:
+        rows.append((p.ad_y - 10, p.ad_y + 70))
+    if r.logo:
+        top = p.logo_y if p.logo_y is not None else p.hook_y + 200
+        rows.append((top, top + p.logo_w // 2))
+    return [(max(0, a), min(H, b)) for a, b in rows]
+
+
 def fit_box(x, y, w, h, aspect, src_w, src_h):
     """Shrink a box (pixels) around its centre to `aspect`, clamp it to the frame: (w, h, x, y), even sizes."""
     if w / h > aspect:

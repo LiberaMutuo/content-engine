@@ -112,6 +112,23 @@ def test_subtitles_over_a_frozen_talk_picture_do_not_make_it_move(tmp_path):
     assert {"apertura", "fermo", "cambi"} <= failed(result), why(result)
 
 
+TALK_TEXTS = {"layout": "center", "panel": [0, 0, 1080, 1920], "texts": [[50, 450], [830, 1090]]}
+HOOK_LATE = "drawbox=x=140:y=150:w=800:h=200:color=white:t=fill:enable='gte(t,0.3)'"
+
+
+def test_a_hook_appearing_over_a_frozen_talk_picture_is_not_a_change(tmp_path):
+    """The hook box pops in at 0.3 s and the subtitles change every second (rows the render tells the Cancello)."""
+    result = gate(build_clip(tmp_path, parts=((STILL, 8.0),), burn=True, panel_filter=HOOK_LATE, info=TALK_TEXTS),
+                  min_secs=7)
+    assert {"apertura", "fermo", "cambi"} <= failed(result), why(result)
+
+
+def test_texts_over_a_dark_talk_picture_do_not_light_it(tmp_path):
+    result = gate(build_clip(tmp_path, parts=((DARK, 8.0),), burn=True, panel_filter=HOOK_LATE, info=TALK_TEXTS),
+                  min_secs=7)
+    assert "buio" in failed(result), why(result)
+
+
 def test_the_game_panel_of_the_clip_is_checked_on_its_own(tmp_path):
     """Game panel alive but not changing (flicker) for 4 s while the webcam below keeps moving: the whole frame
     changes, the panel does not."""
@@ -154,8 +171,11 @@ def test_durations_follow_the_layout_kind_or_the_command(tmp_path):
 def test_without_the_render_info_the_cancello_says_so(tmp_path):
     result = gate(build_clip(tmp_path))
     assert any("clip.json" in n for n in result.notices)
-    broken = gate(build_clip(tmp_path, "rotto", info={"layout": 3, "panel": "x", "payoffs": None, "flashes": 7}))
+    broken = gate(build_clip(tmp_path, "rotto", info={"layout": 3, "panel": "x", "payoffs": None, "flashes": 7,
+                                                      "texts": [[1, "a"], 5]}))
     assert broken.ok and any("clip.json" in n for n in broken.notices)
+    no_panel = gate(build_clip(tmp_path, "senza", game=True, info={"layout": "split", "panel": [0, 0, 1e309, 9]}))
+    assert any("pannello gioco" in n for n in no_panel.notices)
 
 
 def test_the_review_sheet_shows_frames_across_the_clip_and_the_verdict(tmp_path):
@@ -186,7 +206,7 @@ def test_render_tells_the_cancello_where_the_game_panel_is(tmp_path, monkeypatch
     render(load_recipe(tmp_path / "r.json"))
     info = json.loads((tmp_path / "work" / "g" / "clip.json").read_text())
     assert info == {"layout": "facefirst", "panel": [0, 820, 1080, 1920], "payoffs": [1.0],
-                    "flashes": [[1.0, 1.13]]}
+                    "flashes": [[1.0, 1.13]], "texts": [[1260, 1520]]}             # the subtitles' rows
 
 
 def run_gate(*args, cwd):
