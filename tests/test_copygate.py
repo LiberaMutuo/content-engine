@@ -98,11 +98,13 @@ def test_the_spoken_length_is_measured_when_a_length_is_given():
     "Facciamo 2 consegne al giorno.\nAnche il sabato.",
     "he makes 3 heists a day in gta 6\nwild",
     "bro made 2 million a day in gta online\nno way",
-    "he earns 50k a week in the new gta economy\ninsane",
     "Affitto sala a 300 € al giorno.\nScrivici.",
     "Pacchetto completo: 250 € al mese.\nTutto incluso.",
     "Risparmi 200 € al mese sulla bolletta.\nCome?",
     "Qualità garantita dal 1985, clienti felici.\nVieni.",
+    "Fai un abbonamento da 49 € al mese.\nDisdici quando vuoi.",
+    "Menu del giorno a 13 €, coperti 200 al giorno, facciamo tutto in casa.\nPrenota.",
+    "Ti garantiamo 20 euro di sconto sul primo ordine.\nSolo oggi.",
 ])
 def test_ordinary_texts_are_not_stopped(text):
     result = check_text(text)
@@ -115,10 +117,25 @@ def test_ordinary_texts_are_not_stopped(text):
     "Fare soldi con le clip è facile.", "Ti garantisco 1000 euro.", "Risultati garantiti in 30 giorni.",
     "Con il mio corso guadagni 3.000€ al mese.", "Entra nella community e fai 5.000€ al mese.",
     "Iscriviti all'accademia: 10k al mese garantiti.", "Con il mio corso fai 3.000€ al mese.",
+    "Con il clipping su GTA fai 2.000€ al mese.", "Con il mio server Discord guadagni 2.000€ al mese.",
+    "Il piano è semplice: 5.000€ mensili dal secondo mese.",
+    "I miei studenti arrivano a 3.000€ al mese con l'abbonamento.",
+    "Paghi 97 € una volta e porti a casa 2.000 € al mese.",
 ])
+
 def test_money_promises_in_other_words_are_stopped(text):
     result = check_text(text + "\nOk.")
     assert any(r.startswith("promessa di guadagno") for r in result.reasons), result.reasons
+
+def test_money_in_a_game_is_flagged_too_and_the_reason_says_how_to_fix():
+    """Strict on purpose (ADR 0008): in-game money reads like a promise, the description is rewritten."""
+    result = check_post("he earns 50k a week in the new gta economy", "would you do the taxi job?")
+    assert any("promessa di guadagno" in r and "costa" in r for r in result.reasons), result.reasons
+
+
+@pytest.mark.parametrize("comment", ["Quale streamer segui per GTA 6?", "which streamer do you follow for gta 6?"])
+def test_a_question_about_who_you_follow_is_no_call_to_action(comment):
+    assert check_post("Una clip.", comment).ok
 
 
 def test_spoken_words_and_facts_read_like_italian():

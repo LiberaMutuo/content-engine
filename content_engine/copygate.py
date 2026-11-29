@@ -17,8 +17,6 @@ MAX_BEATS = 6               # more points than this in one reel are more than on
 IDEA_WORDS = 25
 MAX_DASHES = 2
 MAX_EMOJI = 3
-BIG_MONEY = 100             # an amount a month without a word of price or of earning: from here it reads as a
-                            # promise ("3.000€ al mese"), below it as a price ("39 € al mese")
 FACT_NUMBER = 10            # a bare number from here on is a fact and needs a source; below, only with a unit
 
 CONTRASTS = [               # "non è solo X, è Y": the most recognisable shape of AI copy
@@ -32,15 +30,15 @@ _PERIOD = (r"(?:(?:al|a|per|ogni|/)\s*(?:mese|settimana|giorno|month|week|day|mo
            r"|giornalier\w*|monthly|weekly|daily)")
 _AMOUNT = rf"(?:{_MONEY}\s*{_NUM}\s*(?:k\b|mila\b)?|{_NUM}\s*(?:k\b|mila\b)?\s*{_MONEY}|{_NUM}\s*(?:k\b|mila\b))"
 MONEY_PERIOD = re.compile(rf"(?P<amount>{_AMOUNT})(?:\s+[\w']+){{0,2}}\s*{_PERIOD}")
-BARE_PERIOD = re.compile(rf"(?P<amount>\b{_NUM})\s*{_PERIOD}")       # "3000 al mese": a number straight before
-EARN = re.compile(r"\b(?:guadagn\w*|incass\w*|porta\w* a casa|entrat\w*|rendit\w*|fattur\w*|stipendi\w*|earn\w*"
-                  r"|income|profits?|revenue)\b")
-MAKE = re.compile(r"\b(?:fai|faccio|facciamo|fate|fanno|fare|make|makes|making|made)\b")
+MADE_PERIOD = re.compile(rf"\b(?:fai|faccio|facciamo|fate|fanno|fare|make|makes|making|made)\s+(?:[\w']+\s+){{0,2}}"
+                         rf"(?P<amount>{_NUM})\s*(?:k\b|mila\b)?\s*{_PERIOD}")          # "faccio 3000 al mese"
+EARN = re.compile(r"\b(?:guadagn\w*|incass\w*|port\w* a casa|entrat\w*|rendit\w*|fattur\w*|stipendi\w*|arriv\w* a"
+                  r"|raggiung\w*|earn\w*|income|profits?|revenue|reach\w*|hit\w*)\b")
 PRICE = re.compile(r"\b(?:cost\w*|prezz\w*|abbonament\w*|paghi|pagare|pagh\w*|quota|iscrizion\w*|tariff\w*|soli"
-                   r"|affitt\w*|noleggi\w*|pacchett\w*|risparmi\w*|canone|rata|rate|listino|iva|piano|prices?"
+                   r"|affitt\w*|noleggi\w*|pacchett\w*|risparmi\w*|canone|rata|rate|listino|iva|prices?"
                    r"|subscriptions?|rent\w*|save|saving\w*)\b")
-GAME = re.compile(r"\b(?:gta\w*|in[- ]game|nel gioco|heists?|rp|roleplay|server)\b")
 GUARANTEE = re.compile(r"\bgarant\w*|\bguarantee\w*")
+DISCOUNT = re.compile(r"\b(?:scont\w*|rimbors\w*|discount\w*|refund\w*)\b")
 _RESULT = r"(?:soldi|euro|€|\$|guadagn\w*|risultat\w*|views|visualizzazioni|follower\w*|money|income|results?)"
 GUARANTEED = re.compile(rf"(?:\bgarant\w*|\bguarantee\w*)(?:\s+[\w']+){{0,2}}\s+\d*\s*{_RESULT}"
                         rf"|{_RESULT}(?:\s+[\w']+){{0,2}}\s+(?:garant\w*|guarantee\w*)")
@@ -53,8 +51,8 @@ PROMISES = [
 ]
 CTAS = {
     "link in bio": r"\blink in (?:bio|descrizione)\b|\blink in (?:the )?(?:bio|description)\b",
-    "segui": r"\bseguimi\b|\bseguici\b|\bsegui per\b|\bsegui (?:il (?:profilo|canale)|la pagina|questo (?:profilo|canale|account))\b"
-             r"|\bfollow (?:me|us|for)\b|\bfollow @",
+    "segui": r"\bseguimi\b|\bseguici\b|\bsegui per (?:la parte|altr\w*|più|il seguito)\b|\bsegui (?:il (?:profilo|canale)|la pagina|questo (?:profilo|canale|account))\b"
+             r"|\bfollow (?:me|us)\b|\bfollow for (?:more|part)\b|\bfollow @",
     "like": r"\b(?:metti|lascia(?:mi|te)?) (?:un )?like\b|\blike e segui\b|\blike (?:and|&) (?:follow|subscribe)\b"
             r"|\bsmash (?:that|the) like\b",
     "commenta": r"\bcommenta\b|\bscrivi(?:mi|melo|lo|celo)?\b[^.!?\n]{0,30}\bnei commenti\b|\bscrivi(?:mi)? qui sotto\b"
@@ -120,33 +118,21 @@ def _emoji(text):
     return count + (letters + 1) // 2
 
 
-def _amount(text):
-    digits = re.sub(r"[.,](?=\d{3}\b)", "", re.search(r"\d[\d.,]*", text).group(0)).replace(",", ".")
-    try:
-        value = float(digits.rstrip("."))
-    except ValueError:
-        return 0.0
-    return value * 1000 if re.search(r"\d\s*(?:k\b|mila\b)", text) else value
-
-
 def _promises(plain):
-    """The money promises of a text, sentence by sentence. In a game (GTA, roleplay) money is part of the story.
-    - an amount of money a period with a verb of earning or making ("guadagni 3.000€ al mese", "fai 5k al mese");
-    - an amount of money a period, from BIG_MONEY up, with no word of price or saving ("3.000€ mensili");
-    - a bare number a period from BIG_MONEY up with a verb of earning or making ("faccio 3000 al mese");
-    - a guarantee next to money or results, or with an amount a period ("risultati garantiti", "10k garantiti");
+    """The money promises of a text, sentence by sentence (docs/adr/0008). Strict on purpose: a false alarm costs a
+    rewrite, a promise that passes costs the trust of the audience.
+    - an amount of money a period, unless the sentence says it is a price and nothing says it is earned;
+    - "faccio 3000 al mese": a bare number a period right after a verb of making;
+    - a guarantee next to money or results, or with an amount a period (a guaranteed discount is no promise);
     - passive or easy money, getting rich, no effort."""
     hits = []
     for sentence in re.split(r"[.!?]+(?=\s|$)|\n+", plain):      # not inside 3.000 or 2,5
-        if GAME.search(sentence):
-            continue
-        money, bare = MONEY_PERIOD.search(sentence), BARE_PERIOD.search(sentence)
-        earning = EARN.search(sentence) or MAKE.search(sentence)
-        if money and (earning or (not PRICE.search(sentence) and _amount(money.group("amount")) >= BIG_MONEY)):
+        money, made = MONEY_PERIOD.search(sentence), MADE_PERIOD.search(sentence)
+        if money and (EARN.search(sentence) or not PRICE.search(sentence)):
             hits.append(money.group(0))
-        elif bare and earning and _amount(bare.group("amount")) >= BIG_MONEY:
-            hits.append(bare.group(0))
-        if GUARANTEED.search(sentence) or (GUARANTEE.search(sentence) and money):
+        elif made:
+            hits.append(made.group(0))
+        if (GUARANTEED.search(sentence) or (GUARANTEE.search(sentence) and money)) and not DISCOUNT.search(sentence):
             hits.append(GUARANTEE.search(sentence).group(0))
     hits += [m.group(0) for pattern in PROMISES for m in [pattern.search(plain)] if m]
     return list(dict.fromkeys(h.strip() for h in hits))
@@ -166,8 +152,8 @@ def _rules(text, first_line=False, max_cta=1):
     emoji = _emoji(text)
     if emoji > MAX_EMOJI:
         reasons.append(f"emoji: {emoji} (al massimo {MAX_EMOJI})")
-    reasons += [f"promessa di guadagno: «{h}»: niente cifre o garanzie che non puoi dimostrare"
-                for h in _promises(plain)]
+    reasons += [f"promessa di guadagno: «{h}»: niente cifre o garanzie che non puoi dimostrare (se è un prezzo, "
+                "scrivilo: «costa», «abbonamento»)" for h in _promises(plain)]
     kinds = [kind for kind, pattern in CTAS.items() if re.search(pattern, plain)]
     if max_cta == 0 and kinds:
         reasons.append(f"chiamata all'azione: {', '.join(kinds)}: qui va una domanda, non un invito")
