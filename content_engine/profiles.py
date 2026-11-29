@@ -13,7 +13,10 @@ from content_engine.ids import is_valid_id
 from content_engine.overlays import BOX, LIME, RED, Brand, font_family, is_variable
 
 ENGINE_PROFILES = Path(__file__).resolve().parents[1] / "profiles"     # the engine's own: the made-up example
-KEYS = ("name", "language", "colors", "font", "logo", "channel", "cta", "hashtags", "paid", "min_secs", "max_secs")
+KEYS = ("name", "language", "colors", "font", "logo", "channel", "cta", "hashtags", "paid", "min_secs", "max_secs",
+        "slots")
+SLOTS = ("17:30", "20:00", "01:00")     # when to post, Italian time: the Studio's, for a US TikTok audience
+SLOT = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 MIN_CONTRAST = 3.0          # the accent word on the white hook box, black type on the box (WCAG, large type)
 WIDEST = (7.0, 60.0)        # the durations of any Clip (Studio, Content Rewards), when a bound is left out
@@ -36,6 +39,12 @@ class Profile:
     paid: bool = False
     min_secs: float | None = None
     max_secs: float | None = None
+    slots: tuple = SLOTS        # the times to post the Clips of one Consegna, in order
+
+    @property
+    def default_slots(self):
+        """True when the Profilo leaves the times to the Studio's (a US TikTok audience)."""
+        return tuple(self.slots) == SLOTS
 
 
 def _rgb(text):
@@ -105,6 +114,13 @@ def _hashtags(f):
     return list(v)
 
 
+def _slots(f):
+    v = f.value("slots", list(SLOTS))
+    if not isinstance(v, list) or not v or not all(isinstance(t, str) and SLOT.match(t) for t in v):
+        f.fail("slots", "Serve un elenco di orari in ora italiana, per esempio [\"12:30\", \"18:30\", \"21:00\"].")
+    return tuple(v)
+
+
 def read_profile(path):
     """The Profilo in `path`, checked."""
     path = Path(path)
@@ -132,7 +148,8 @@ def read_profile(path):
     return Profile(id=profile_id, path=path.resolve(), name=f.text("name", ""),
                    brand=Brand(accent=accent, highlight=highlight, box=box, font=_font(f)), language=f.language(),
                    logo=f.logo(), channel=f.channel() if "channel" in data else None, cta=f.text("cta", None),
-                   hashtags=_hashtags(f), paid=f.flag("paid", False), min_secs=min_secs, max_secs=max_secs)
+                   hashtags=_hashtags(f), paid=f.flag("paid", False), min_secs=min_secs, max_secs=max_secs,
+                   slots=_slots(f))
 
 
 def profile_folders(start):

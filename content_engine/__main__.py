@@ -92,6 +92,41 @@ def profile_command(args):
           f"{hexa(*p.brand.box)} · font: {p.brand.font}")
     print(f"  logo: {p.logo['file'] if p.logo else '-'} · canale: {handle or '-'}")
     print(f"  cta: {cta} · hashtag: {' '.join(p.hashtags) or '-'} · durata: {durations}")
+    print(f"  orari: {' · '.join(p.slots)}")
+    return 0
+
+
+def remake_command(args):
+    from content_engine.errors import EngineError
+    from content_engine.gate import BY_EYE
+    from content_engine.remake import remake
+    try:
+        r = remake(args.source, args.rights, profile=args.profile, remake_id=args.id, language=args.language,
+                   rerender=args.rerender, margin=args.margin)
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    for note in r.notices:
+        print(f"attenzione: {note}")
+    if r.stage == "shortlist":
+        print(f"shortlist pronta: {r.shortlist} ({r.candidates} candidati)")
+        print(f"ora scegli i Momenti, scrivi le ricette e work/{r.remake_id}/scelta.json come dice CLAUDE.md "
+              "(remake), poi rilancia lo stesso comando")
+        return 0
+    for d in r.delivered:
+        print(f"ok · {d.outcome.recipe_id} → {d.name} ({d.schedule})")
+        for note in d.outcome.notices:
+            print(f"  attenzione: {note}")
+    for o in r.discarded:
+        print(f"scartata · {o.recipe_id} · {o.stage}: {o.reason}")
+    print(f"consegna: {r.folder} ({len(r.delivered)} clip)")
+    print(f"rapporto: {r.folder / 'RAPPORTO.md'}")
+    if r.to_check:
+        print(f"da controllare a vista ({len(r.to_check)} clip), sui fogli in revisione/: " + " · ".join(BY_EYE))
+        for d in r.to_check:
+            print(f"  {d.outcome.recipe_id}: se va, \"checked\": \"{d.outcome.version}\"; se no, \"rejected\" "
+                  "con il motivo")
+        print("poi rilancia lo stesso comando")
     return 0
 
 
@@ -115,6 +150,18 @@ def main(argv=None):
                    help="forza la lingua della trascrizione (es. it) se il rilevamento sbaglia")
     p.add_argument("--max", type=int, default=12, help="quanti candidati al massimo (default 12)")
     p.set_defaults(run=shortlist_command)
+    p = sub.add_parser("remake", help="dalla Fonte alla Consegna: shortlist, poi (con scelta.json) montaggio, "
+                                       "Cancello e Consegna")
+    p.add_argument("source", help="file video, link YouTube o VOD Twitch")
+    p.add_argument("--diritti", dest="rights", required=True, help="base dei diritti: campagna, cliente o proprio")
+    p.add_argument("--profilo", dest="profile", required=True,
+                   help="il Profilo del cliente o del canale (profiles/<nome>.json)")
+    p.add_argument("--id", help="nome della cartella di lavoro (di default dal nome del file o dal link)")
+    p.add_argument("--lingua", dest="language", help="lingua del video (it, en...), se il rilevamento sbaglia")
+    p.add_argument("--rimonta", dest="rerender", action="store_true", help="rimonta anche le clip già pronte")
+    p.add_argument("--margine", dest="margin", type=float, default=DEFAULT_MARGIN,
+                   help=f"secondi in più scaricati attorno a ogni segmento di un link (0-{MAX_MARGIN:g})")
+    p.set_defaults(run=remake_command)
     p = sub.add_parser("profile", help="controlla un Profilo cliente o canale (profiles/<nome>.json)")
     p.add_argument("profile", help="il nome del profilo o il suo file .json")
     p.set_defaults(run=profile_command)

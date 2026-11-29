@@ -23,3 +23,7 @@ class ClipError(EngineError):
 
 class ProfileError(EngineError):
     """A Profilo that cannot be used."""
+
+
+class ChoiceError(EngineError):
+    """A scelta.json (the Momenti Claude chose for a remake) that cannot be used."""

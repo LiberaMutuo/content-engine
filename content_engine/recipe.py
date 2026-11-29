@@ -213,7 +213,9 @@ def _layout(f):
     return v
 
 
-def load_recipe(path):
+def load_recipe(path, defaults=None):
+    """The Ricetta in `path`, checked. `defaults` fill the fields it leaves out (remake gives source, rights,
+    profile and language)."""
     path = Path(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -223,6 +225,7 @@ def load_recipe(path):
         raise RecipeError(f"la ricetta {path.name} non è un JSON valido: {e}")
     if not isinstance(data, dict):
         raise RecipeError(f"la ricetta {path.name} deve essere un oggetto JSON {{...}}")
+    data = {**(defaults or {}), **data}
 
     rights = data.get("rights")
     if rights not in RIGHTS:
