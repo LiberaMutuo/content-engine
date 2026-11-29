@@ -30,4 +30,4 @@ Dalla Fonte alla Consegna servivano tre comandi (shortlist, render, gate) più i
 - Una passata completa, con ricette, montaggio e Cancello, costa quanto i comandi singoli. Le passate dopo il controllo a vista sono quasi gratis.
 - I passi singoli (`shortlist`, `render`, `gate`) restano per le prove e per lavorare a mano.
 - Mancano ancora le piattaforme del Profilo (Bobby solo YouTube nello Studio): per ora TESTI è scritto per TikTok, Shorts e Reels insieme.
-- Il rapporto sta solo nella Consegna e si perde con la sessione cloud: lo Studio lo salva in `reports/` nel suo repository. Va deciso con lo stesso criterio dei Profili veri (ADR 0006), perché parla del materiale del cliente.
+- Il rapporto sta nella Consegna, che si perde con la sessione cloud: dopo ogni consegna rapporto, TESTI, fogli di revisione, ricette e `scelta.json` si copiano in `consegne/<AAAA-MM-GG>/` del repository privato `content-engine-dati` (ADR 0006, deciso il 29/11/2026). Niente video.

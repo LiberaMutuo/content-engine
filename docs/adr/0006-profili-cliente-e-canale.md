@@ -8,7 +8,7 @@ Le clip di un cliente devono essere sempre riconoscibili: stessi colori, font, l
 ## Decisione
 - Un Profilo per cliente o canale: `profiles/<nome>.json`, con i suoi file (logo, avatar) in `profiles/<nome>/`. La Ricetta lo indica con `"profile": "<nome>"` (o con il percorso di un `.json`).
 - Il motore cerca `profiles/` nella cartella della Ricetta e fino a tre cartelle sopra (una Ricetta in `work/<id>/` trova quella del progetto), poi nella cartella del motore. Così il Profilo di esempio si trova sempre.
-- **Dove stanno i Profili veri: decisione aperta, tocca a Bogdan.** Sono materiale del cliente (logo, account), e CLAUDE.md lo tiene fuori dal repository: per ora `.gitignore` tiene fuori tutto `profiles/` tranne l'esempio fittizio. Il costo: le sessioni cloud non conservano nulla fuori dal repo, quindi un Profilo vero va rifatto o ricaricato a ogni sessione. L'alternativa è salvarli nel repository privato, come lo Studio fa con gli overlay delle campagne. Logo e canale di un cliente si usano solo con il suo permesso.
+- **Dove stanno i Profili veri** (deciso da Bogdan il 29/11/2026): nel repository privato `LiberaMutuo/content-engine-dati`, separato dal codice, così si conservano tra una sessione e l'altra e chi vede il codice non vede i clienti. Qui `.gitignore` tiene fuori tutto `profiles/` tranne l'esempio fittizio. I comandi si lanciano dalla cartella dei dati (CLAUDE.md, "Repository dei dati"). Logo e canale di un cliente si usano solo con il suo permesso.
 - Campi (tutti facoltativi). Un campo sconosciuto è un errore, anche dentro `logo`, `channel` e `colors`: un errore di battitura in un Profilo rovinerebbe tutte le clip del cliente.
 
 | Campo | Valori (default) | Cosa fa |
