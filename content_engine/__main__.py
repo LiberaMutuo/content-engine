@@ -133,17 +133,22 @@ def remake_command(args):
 def copy_gate_command(args):
     from pathlib import Path
 
-    from content_engine.copygate import WPS, check_script, check_text, load_script
+    from content_engine.copygate import WPS, check_script, check_text
     from content_engine.errors import EngineError
+    from content_engine.script import load_script
     path = Path(args.file)
     try:
+        if args.wps is not None and args.wps <= 0:
+            raise EngineError("--wps sono le parole al secondo di chi legge: un numero sopra 0 (di solito 2–3)")
         if path.suffix.lower() == ".json":
+            if args.secs:
+                raise EngineError("--secs vale per i testi: uno Script ha già la sua durata in \"target_secs\"")
             result = check_script(load_script(path), wps=args.wps or WPS)
         else:
             try:
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as e:
-                raise EngineError(f"il testo {path} non si legge: {e}")
+                raise EngineError(f"il testo {path} non si legge ({e}): controlla il percorso, serve un file .txt")
             result = check_text(text, secs=args.secs, wps=args.wps or WPS)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
@@ -157,18 +162,19 @@ def copy_gate_command(args):
 def teleprompter_command(args):
     from pathlib import Path
 
-    from content_engine.copygate import load_script, teleprompter
     from content_engine.errors import EngineError
+    from content_engine.script import load_script, teleprompter
     try:
         text = teleprompter(load_script(args.script), hook=args.hook)
+        if args.out:
+            try:
+                Path(args.out).write_text(text, encoding="utf-8")
+            except OSError as e:
+                raise EngineError(f"non riesco a scrivere {args.out} ({e}): la cartella esiste?")
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
-    if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
-        print(Path(args.out).resolve())
-    else:
-        print(text, end="")
+    print(Path(args.out).resolve() if args.out else text, end="\n" if args.out else "")
     return 0
 
 

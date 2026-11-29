@@ -6,38 +6,43 @@
 Con la Fase 2 Bogdan registra da sé i suoi reel (pubblico italiano, business online) e chiede testi "che sappiano vendere, niente AI slop". I testi li scrive Claude nella sessione (ADR 0002): il motore non deve scriverli, ma deve impedire che passi un testo debole, come il Cancello fa con le clip. Nel business online la fiducia è la cosa più rara: un testo che suona finto, o che promette soldi che nessuno può dimostrare, costa più di un reel non pubblicato.
 
 ## Decisione
-- **Script** (`content_engine.copygate.load_script`): il testo di un reel, un file JSON con:
+- **Script** (`content_engine.script`): il testo di un reel, un file JSON con:
   - `id`, `profile` (facoltativo);
   - `format`: `parlato`, `movimento`, `schermo` o `dietro-le-quinte`;
   - `target_secs`: da 5 a 180;
-  - `idea`: una frase sola;
+  - `idea`: una frase sola. Non era nell'elenco dei campi della spec, ma serve alla regola "una sola idea": una cosa che non si scrive non si controlla;
   - `hooks`: tre versioni;
-  - `beats`: i punti, `{"text", "improvise"}`; con `improvise: true` il testo è una traccia e Bogdan va a braccio;
+  - `beats`: i punti, `{"text", "improvise"}`. Con `improvise: true` il testo è una traccia e Bogdan va a braccio;
   - `cta`;
   - `claims`: ogni numero o fatto con la sua fonte, `{"text", "source"}`;
-  - `caption` e `comment` (la domanda del primo commento, finisce con `?`).
+  - `caption`;
+  - `comment`: la domanda del primo commento, finisce con `?`, la stessa regola di `scelta.json`.
 
   Un campo sbagliato o in più ferma tutto con un messaggio che dice cosa scrivere.
-- **Cancello del copy** (`copy-gate`): regole deterministiche, nessun modello. Su ogni testo:
-  - frasi da AI: la lista in `assets/copy/frasi_ai.txt`, una per riga, parole intere, da allungare quando un testo suona finto;
-  - il contrasto "non è X, è Y" ("it's not X, it's Y");
-  - più di 2 trattini lunghi e più di 3 emoji;
-  - promesse di guadagno: cifre con "al mese" o "a settimana", "garantito", "reddito passivo", "soldi facili", "senza sforzo";
-  - più di una chiamata all'azione;
-  - in caption e descrizioni, l'hook nella prima riga entro 125 caratteri (quelli che IG mostra prima di "altro": da ricontrollare se IG cambia).
-
-  Sullo Script, in più:
+- **Cancello del copy** (`content_engine.copygate`, comando `copy-gate`): regole deterministiche, nessun modello. Valgono per ogni testo: caption, descrizioni, hook, parlato e primo commento.
+  - **Frasi da AI**: la lista in `assets/copy/frasi_ai.txt`, una per riga, cercate come parole intere. Solo frasi che fuori dai testi da AI non si usano: "dive into" o "rivoluzionario" restano fuori, perché in una clip di GTA o in una storia vera sono parole normali.
+  - **Contrasto da AI**: "non è solo X, è Y" ("it's not just X, it's Y"). Senza "solo", "soltanto" o "semplicemente" la frase passa: "non è lontano: è a 5 minuti" è italiano normale.
+  - **Trattini e emoji**: più di 2 trattini lunghi; più di 3 emoji, contate come si vedono (una bandiera o una famiglia unita valgono una).
+  - **Promesse di guadagno**, frase per frase:
+    - una cifra di denaro a periodo ("3.000€ al mese", "10k al mese", "mensili") da 100 in su, se nella frase non c'è una parola di prezzo ("costa", "abbonamento", "accademia"...): sotto 100 o con un prezzo è un prezzo;
+    - una cifra a periodo insieme a un verbo di guadagno ("faccio 3000 al mese");
+    - una garanzia vicina a soldi o risultati ("ti garantisco 1000 euro": la consegna garantita passa);
+    - reddito o entrate passive, soldi facili, "senza sforzo", "get rich".
+  - **Chiamate all'azione**: solo le forme rivolte a chi guarda ("seguimi", "scrivimi X nei commenti", "salvalo", "condividilo", "clicca sul link", "link in bio"...). "Il motore salva la clip" o "condividi lo schermo" non contano. Al massimo una per testo, nessuna nel primo commento, che è una domanda.
+  - **Hook**, nelle caption e nelle descrizioni: la prima riga non è vuota e la sua prima frase sta nei 125 caratteri che si vedono prima di "altro". È la misura di IG; anche TikTok e YouTube tagliano lì vicino. Da ricontrollare se le piattaforme cambiano.
+- **Sullo Script**, in più:
   - tre hook diversi, da 12 parole al massimo;
-  - una sola idea: `idea` di una frase e 25 parole, al massimo 6 battute;
-  - qualcosa di concreto (un numero, un nome, un esempio);
-  - ogni numero detto presente nelle `claims`, con la fonte;
-  - la durata letta a voce (l'hook più lungo, le battute e la chiamata all'azione, a 2,5 parole al secondo finché il Profilo di voce non dà quelle di Bogdan) entro ±20% di `target_secs`.
-- Il comando esce con `esito: ok` (codice 0) o `esito: scartato` con i motivi (codice 3), come il Cancello video.
-- **Teleprompter** (`teleprompter`): l'hook scelto, le battute e la chiamata all'azione, spezzati dove la voce si ferma (virgole, punti) in righe da 7 parole al massimo, con `[A BRACCIO]` sulle battute da improvvisare.
+  - una sola idea: `idea` di una frase (le abbreviazioni come "es." non spezzano) e 25 parole al massimo, e non più di 6 battute;
+  - qualcosa di concreto in idea, hook e battute: un numero, un esempio, oppure un nome, cioè una maiuscola a metà frase che non sia tutta maiuscola né "I'm";
+  - ogni numero che afferma un fatto nelle `claims`, con la fonte. Un numero afferma un fatto quando ha un'unità (7 ore, 40%, 3.000 views) o vale 10 o più; gli orari (17:30) e i piccoli conteggi (3 errori, l'1 to 1) restano fuori. Il confronto è sul numero scritto: un "7" nelle claims vale per ogni 7 detto;
+  - la durata letta a voce, cioè l'hook più lungo, le battute e la chiamata all'azione, entro ±20% di `target_secs`, sia troppo lungo sia troppo corto. Si contano a 2,5 parole al secondo (`--wps` per cambiarlo) finché il Profilo di voce non dà quelle di Bogdan; un'elisione ("l'idea") è una parola.
+- I motivi dicono dove sta il problema: `hook:`, `parlato:`, `caption:` o `descrizione:`, `primo commento:`. Il comando esce con `esito: ok` (codice 0) o `esito: scartato` con i motivi (codice 3); un file o un'opzione sbagliati danno `errore:` (codice 1).
+- **Teleprompter** (`teleprompter`): l'hook scelto, le battute e la chiamata all'azione. A capo dove la voce si ferma (virgola o punto seguiti da uno spazio, così 3.000 e 17:30 restano interi); i pezzi lunghi in righe di lunghezza simile, 7 parole al massimo; `[A BRACCIO]` sulle battute da improvvisare.
 - **remake**: descrizione e primo commento di `scelta.json` passano dal Cancello del copy prima del montaggio. Se non passano, la clip si ferma alla tappa `testi` con i motivi e non si monta.
 
 ## Conseguenze
 - Un testo che il Cancello lascia passare non è per forza buono: le regole fermano i difetti che si riconoscono, il resto lo giudicano Claude e Bogdan. La lista delle frasi da AI cresce con l'uso.
 - Le regole sono in italiano e in inglese: valgono anche per i canali faceless della Fase 3.
-- La concretezza riconosce i nomi da una maiuscola a metà frase: un testo tutto in minuscolo deve avere un numero o un esempio.
+- La concretezza e l'idea unica valgono solo per gli Script: una caption o la descrizione di una clip di gioco spesso non hanno né numeri né nomi, e sono buone lo stesso.
+- Le soglie (100 per una cifra al mese, 10 per un numero che afferma un fatto) sono scelte a occhio: si cambiano quando un testo buono viene bocciato o uno cattivo passa, con un test che lo ricordi.
 - Le parole al secondo di Bogdan arrivano dal Profilo di voce (ticket 17). Fino ad allora la durata è una stima a 2,5.

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from content_engine.copygate import (AI_PHRASES, check_post, check_script, check_text, load_script, read_phrases,
-                                     teleprompter)
+from content_engine.copygate import AI_PHRASES, check_post, check_script, check_text, facts, read_phrases, words
+from content_engine.script import load_script, teleprompter
 from content_engine.errors import EngineError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +81,40 @@ def test_the_spoken_length_is_measured_when_a_length_is_given():
     assert check_text(words, secs=20, wps=5).ok             # Bogdan speaks fast: 20 s
 
 
+@pytest.mark.parametrize("text", [
+    "Il motore salva la clip e clicca su render da solo.\nPoi segui questi 3 passi.",
+    "Condividi lo schermo e scrivimi in privato.\nTi rispondo io.",
+    "L'accademia costa 39 € al mese.\nDentro trovi tutto.",
+    "Consegna garantita entro il 24.\nPer tutti.",
+    "Non è lontano: è a 5 minuti.\nCi vediamo lì.",
+    "Siamo partiti 🇮🇹🇷🇴 con la famiglia 👨‍👩‍👧.\nCiao.",
+    "Dolci preparati a mano ogni mattina.\nVieni a trovarci.",
+    "He tried to dive into the river and forgot to buckle up.\nWasted.",
+    "Would you follow him and save this?\nLol.",
+    "Una live di Brett, la clip più vista della settimana, il motore che la taglia da solo. Poi la Consegna "
+    "con i testi, gli orari e il rapporto pronto per me.",
+])
+def test_ordinary_texts_are_not_stopped(text):
+    result = check_text(text)
+    assert result.ok, result.reasons
+
+
+@pytest.mark.parametrize("text", [
+    "Faccio 3000 al mese con le clip.", "Da zero a 10k al mese.", "3.000€ mensili con il clipping.",
+    "3.000€ di guadagno al mese.", "Entrate passive con i faceless.", "Rendita passiva per tutti.",
+    "Fare soldi con le clip è facile.", "Ti garantisco 1000 euro.", "Risultati garantiti in 30 giorni.",
+])
+def test_money_promises_in_other_words_are_stopped(text):
+    result = check_text(text + "\nOk.")
+    assert any(r.startswith("promessa di guadagno") for r in result.reasons), result.reasons
+
+
+def test_spoken_words_and_facts_read_like_italian():
+    assert len(words("C'è l'idea dell'agenzia: un'altra")) == 4
+    assert facts("Alle 17:30 ti mostro 3 errori, l'1 to 1, 7 ore di live, 3.000 views e il 40% in più.") == \
+        ["7", "3000", "40"]
+
+
 def test_ai_phrases_match_whole_words_only():
     assert check_text("Il nostro lavoro elevato.\nPunto.").ok       # "elevato" is not "elevare il tuo"
     assert not check_text("Immergiamoci nel clipping.\nPunto.").ok
@@ -116,8 +150,9 @@ def test_a_good_script_passes(tmp_path):
       "claims": []}, "niente di concreto"),
     ({"claims": []}, "numero senza fonte"),
     ({"target_secs": 60}, "durata"),
-    ({"beats": [{"text": "Nel mondo di oggi prendo una live di 7 ore."}]}, "frase da AI"),
-    ({"cta": "Seguimi e commenta CLIP."}, "chiamate all'azione"),
+    ({"beats": [{"text": "Nel mondo di oggi prendo una live di 7 ore."}]}, "parlato: frase da AI"),
+    ({"cta": "Seguimi e commenta CLIP."}, "parlato: chiamate all'azione"),
+    ({"comment": "Mi segui per la parte 2? Seguimi?"}, "primo commento: chiamata all'azione"),
     ({"caption": "Fai 2.000€ al mese con le clip."}, "caption: promessa di guadagno"),
 ])
 def test_each_script_rule_has_a_script_it_stops(tmp_path, over, word):
@@ -157,6 +192,18 @@ def test_teleprompter_has_short_lines_and_marks_what_to_improvise(tmp_path):
     assert lines[-1].endswith("nei commenti.")
 
 
+def test_teleprompter_keeps_numbers_and_times_whole(tmp_path):
+    over = {"beats": [{"text": "Ho fatto 3.000 views in 2,5 ore alle 17:30."}],
+            "claims": [{"text": "3.000 views in 2,5 ore", "source": "statistiche IG"}]}
+    text = teleprompter(load_script(write(tmp_path, script(**over))))
+    assert {"3.000", "2,5", "17:30."} <= set(text.split())
+
+
+def test_an_abbreviation_is_not_a_second_idea(tmp_path):
+    result = check_script(load_script(write(tmp_path, script(idea="Una live di 7 ore, es. Bobby, diventa clip."))))
+    assert not any(r.startswith("più di un'idea") for r in result.reasons), result.reasons
+
+
 def test_teleprompter_hook_number_is_checked(tmp_path):
     with pytest.raises(EngineError, match="hook"):
         teleprompter(load_script(write(tmp_path, script())), hook=4)
@@ -191,6 +238,17 @@ def test_copy_gate_command_on_a_failing_script(tmp_path):
     assert run.returncode == 3
     assert "esito: scartato" in run.stdout
     assert "durata" in run.stdout
+
+
+@pytest.mark.parametrize("extra, word", [(["--wps", "-1"], "--wps"), (["--secs", "30"], "--secs")])
+def test_copy_gate_command_refuses_options_that_make_no_sense(tmp_path, extra, word):
+    run = cli("copy-gate", str(write(tmp_path, script())), *extra)
+    assert run.returncode == 1 and word in run.stderr and "Traceback" not in run.stderr
+
+
+def test_teleprompter_command_on_a_folder_that_is_not_there(tmp_path):
+    run = cli("teleprompter", str(write(tmp_path, script())), "--out", str(tmp_path / "manca" / "p.txt"))
+    assert run.returncode == 1 and "errore:" in run.stderr and "Traceback" not in run.stderr
 
 
 def test_copy_gate_command_on_a_broken_script_is_an_error(tmp_path):
