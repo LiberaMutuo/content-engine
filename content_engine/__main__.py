@@ -123,7 +123,10 @@ def remake_command(args):
     print(f"rapporto: {r.folder / 'RAPPORTO.md'}")
     if r.to_check:
         print(f"da controllare a vista ({len(r.to_check)} clip), sui fogli in revisione/: " + " · ".join(BY_EYE))
-        print("poi in scelta.json \"checked\": true (tutto sì) o \"rejected\" con il motivo, e rilancia")
+        for d in r.to_check:
+            print(f"  {d.outcome.recipe_id}: se va, \"checked\": \"{d.outcome.version}\"; se no, \"rejected\" "
+                  "con il motivo")
+        print("poi rilancia lo stesso comando")
     return 0
 
 

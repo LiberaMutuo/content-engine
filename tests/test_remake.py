@@ -186,7 +186,7 @@ def test_the_same_profile_or_fonte_written_another_way_is_fine_and_ids_are_uniqu
     ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "che ne dici?"},
                 {"recipe": "talk_01_ok.json", "description": "y", "comment": "e di questa?"}]}, "già"),
     ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "like e segui"}]}, "domanda"),
-    ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "che ne dici?", "checked": "sì"}]},
+    ({"clips": [{"recipe": "talk_01_ok.json", "description": "x", "comment": "che ne dici?", "checked": True}]},
      "checked"),
     ({"clips": [{"recipe": "talk_01_ok.json"}]}, "description"),
     ({"clips": [], "discarded": [{"candidate": "uno"}]}, "discarded"),
@@ -217,16 +217,44 @@ def test_a_folder_of_work_belongs_to_one_fonte(delivered):
     assert other.returncode == 1 and "altra fonte" in other.stderr
 
 
-def test_the_visual_check_is_tracked_until_it_is_done(delivered):
+def test_the_visual_check_is_tracked_until_it_is_done_on_this_version(delivered):
+    import re
     folder, _ = delivered
     write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "una prova", "comment": "che ne dici?"}])
     todo = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
     report = folder / "out" / "consegna" / "talk" / "RAPPORTO.md"
     assert "da controllare a vista (1 clip)" in todo.stdout and "**da fare**" in report.read_text(encoding="utf-8")
+    (code,) = re.findall(r'"checked": "(\w+)"', todo.stdout)
     write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "una prova", "comment": "che ne dici?",
-                           "checked": True}])
+                           "checked": code}])
     done = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
     assert "da controllare" not in done.stdout and "controllo a vista: fatto" in report.read_text(encoding="utf-8")
+    recipe = folder / "work" / "talk" / "talk_01_ok.json"
+    recipe.write_text(recipe.read_text().replace("THE *TEST* CLIP", "A *NEW* HOOK"))       # montata again
+    again = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
+    assert "da controllare a vista (1 clip)" in again.stdout and code not in again.stdout
+
+
+def test_a_broken_stamp_only_means_montare_again(delivered):
+    folder, _ = delivered
+    write_choice(folder, [{"recipe": "talk_01_ok.json", "description": "una prova", "comment": "che ne dici?"}])
+    (folder / "work" / "talk_01_ok" / "remake.json").write_text("{rotto")
+    done = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
+    assert done.returncode == 0 and "ok · talk_01_ok" in done.stdout
+
+
+def test_a_moved_project_keeps_its_work_and_a_broken_shortlist_is_said(delivered, tmp_path):
+    import shutil
+    folder, _ = delivered
+    moved = tmp_path / "spostato"
+    for part in ("profiles", "talk.mp4", "work/talk/shortlist.json"):
+        (moved / part).parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copytree if (folder / part).is_dir() else shutil.copy2)(folder / part, moved / part)
+    first = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=moved)
+    assert first.returncode == 0 and "riuso" in first.stdout
+    (moved / "work" / "talk" / "shortlist.json").write_text("[]")
+    broken = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=moved)
+    assert broken.returncode == 1 and "shortlist" in broken.stderr and "Traceback" not in broken.stderr
 
 
 def test_rimonta_makes_the_clip_again(delivered):
@@ -258,7 +286,7 @@ def test_times_texts_and_spans_of_a_consegna():
     clip = Outcome("x", ChosenClip("x.json", "una frase", "una domanda?"), stage="consegnata", span="0:10–0:20")
     unpaid = SimpleNamespace(id="u", name="", paid=False, hashtags=["#tag"], slots=SLOTS, default_slots=True)
     t = texts("2026-11-28", "job", unpaid, [Delivered("ore0100_x.mp4", "01:00", 1, clip)])
-    assert "pubblica alle 01:00 (domani)" in t and "una frase #tag" in t
+    assert "pubblica alle 01:00 di domani" in t and "una frase #tag" in t
     assert "#ad" not in t and "Contenuto brandizzato" not in t and "Orari dello Studio" in t
 
 

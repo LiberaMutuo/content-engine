@@ -32,7 +32,7 @@ Un comando, lanciato due volte (o tre, dopo il controllo a vista), sempre uguale
 `python3 -m content_engine remake <video, link YouTube o VOD Twitch> --diritti campagna|cliente|proprio --profilo <nome> [--id slug] [--lingua it]`.
 - **Prima volta**: fa la Shortlist (passo 1) e si ferma. Tu scegli i Momenti (passo 2), scrivi le Ricette (passo 3) e `work/<id>/scelta.json` (passo 4).
 - **Seconda volta**: monta le Ricette di `scelta.json` (solo quando cambia qualcosa da cui sono fatte: ricetta, Profilo, lingua, motore; `--rimonta` le rifà tutte), le passa dal Cancello (passo 5) e scrive la Consegna (passo 6).
-- **Dopo il controllo a vista**: per ogni clip `"checked": true` (tutto sì) o `"rejected": "motivo"`, poi rilancia: la Consegna si rifà senza rimontare. Si manda a Bogdan solo quando nessuna clip è "da controllare".
+- **Dopo il controllo a vista**: per ogni clip `"checked": "<codice>"` (tutto sì; il codice lo stampa remake per quella clip e cambia a ogni montaggio, così una clip rimontata va riguardata) o `"rejected": "motivo"`, poi rilancia: la Consegna si rifà senza rimontare. Si manda a Bogdan solo quando nessuna clip è "da controllare".
 - Il Profilo è obbligatorio: per i canali di Bogdan e per le campagne serve un Profilo come per i clienti (ADR 0006). Una cartella `work/<id>/` è di una sola Fonte: per un'altra fonte con lo stesso nome usa `--id`.
 I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volta.
 
@@ -46,7 +46,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
    - avere senso entro 2 secondi, senza bisogno di contesto;
    - non poggiare su promo, sponsor, letture di chat o tratti morti.
    Per podcast e interviste cerca opinioni forti, errori comuni, consigli concreti, confessioni. Per il gameplay valgono le regole di WastedClips: reazione visibile e payoff sullo schermo.
-3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Con `remake` non scrivere `source`, `rights`, `profile` e `language`: li mette lui dal comando. `rights` e `profile`, se li scrivi, devono essere uguali a quelli del comando, altrimenti la clip si scarta. Da sola: `python3 -m content_engine render <ricetta>`, poi il Cancello (passo 5).
+3. **Ricetta**: una per Momento, in `work/<id>/<id>_NN_slug.json` (mai nel repository: è materiale del cliente). Con `remake` non scrivere `source`, `rights`, `profile` e `language`: li mette lui dal comando. `source`, `rights` e `profile`, se li scrivi, devono essere uguali a quelli del comando, altrimenti la clip si scarta. Da sola: `python3 -m content_engine render <ricetta>`, poi il Cancello (passo 5).
    - `source` (solo per `render` a mano): il valore di "Sorgente" in `SHORTLIST.md`: il percorso assoluto del file, oppure il link (YouTube o Twitch).
    - `profile` (con `remake` lo mette il comando): il Profilo del cliente o del canale (`profiles/<nome>.json`, ADR 0006). Dà colori, font, logo, canale, CTA, lingua, durate del Cancello e la scritta AD solo se la campagna è a pagamento: con un Profilo non scrivere `ad`. Gli altri campi della ricetta vincono sul Profilo. Un cliente nuovo vuol dire un Profilo nuovo, sul modello di `profiles/esempio.json`; i Profili veri non vanno nel repository (materiale del cliente). Se il Profilo fissa `language`, `remake` la usa anche per la Shortlist; con la `shortlist` da sola lanciala con la stessa `--lingua`.
    - `segments`: totale 15–45 s per il parlato, 8–18 s per il gameplay. Il primo segmento può durare 1–1,5 s sul passaggio più forte (anteprima), poi la storia dall'inizio, preparazione compresa. Taglia sulle parole (tempi in `shortlist.json`). **Tratti morti**: il silenzio si taglia sempre; il "senza parole" si taglia nel parlato. Nel gameplay, se c'è azione, accelera i tratti di passaggio con un terzo valore `[a, b, 1.4]` (di solito da 1,25 a 1,6; il motore accetta da 1,0 a 1,6 e avvisa se dentro c'è parlato). Chiudi sulla frase finale forte.
@@ -76,7 +76,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
    - `description`: la frase del post, meglio se chiude con una domanda (regola dello Studio); hashtag, `@account` e `#ad` (solo se la campagna è a pagamento) li aggiunge la Consegna dal Profilo.
    - `comment`: la domanda del primo commento, vera e specifica sulla clip (una scelta, un "quanto dureresti tu"), mai "like e segui"; finisce con `?`.
    - `discarded`: i Candidati della Shortlist che non hai scelto e perché: finiscono nel rapporto. `note`: quello che Bogdan deve sapere.
-   - dopo il controllo a vista: `"checked": true` sulle clip che vanno, `"rejected": "volto tagliato"` su quelle che no. Una clip scartata esce dalla Consegna e finisce nel rapporto con il motivo.
+   - dopo il controllo a vista: `"checked": "3fa9c1"` (il codice che remake ha stampato per quella clip) sulle clip che vanno, `"rejected": "volto tagliato"` su quelle che no. Una clip scartata esce dalla Consegna e finisce nel rapporto con il motivo.
    - Zero clip buone vuol dire `"clips": []`: la Consegna ha solo il rapporto. Meglio zero clip che una clip debole.
 5. **Cancello** (lo fa `remake` per ogni clip; da solo: `python3 -m content_engine gate out/<id>/<id>.mp4`).
    Controlla da solo:

@@ -16,13 +16,14 @@ JOIN_GAP = 10.0             # Segmenti closer than this read as one stretch of t
 
 @dataclass
 class ChosenClip:
-    """One Clip of scelta.json: its Ricetta, the texts to post it and the visual check (done, or why it failed)."""
+    """One Clip of scelta.json: its Ricetta, the texts to post it and the visual check: the code of the version
+    that passed it (`checked`, printed by remake), or why it failed (`rejected`)."""
     recipe: str
     description: str
     comment: str
     category: str = ""
     rejected: str = ""
-    checked: bool = False
+    checked: str = ""
 
 
 @dataclass
@@ -43,11 +44,17 @@ class Outcome:
     sheet: Path | None = None
     span: str = ""          # where it comes from in the Fonte, "1:04:40–1:05:02"
     hook: str = ""
+    version: str = ""       # the code of this montaggio of the Clip: what "checked" must say
     notices: list = field(default_factory=list)
 
     @property
     def ok(self):
         return self.stage == "consegnata"
+
+    @property
+    def seen(self):
+        """The visual check was done on this very version of the Clip (not on one montata before)."""
+        return bool(self.version) and self.chosen.checked == self.version
 
 
 @dataclass
@@ -59,7 +66,7 @@ class Delivered:
 
     @property
     def schedule(self):
-        later = {0: "", 1: " (domani)"}.get(self.day, f" (fra {self.day} giorni)")
+        later = {0: "", 1: " di domani"}.get(self.day, f" fra {self.day} giorni")
         return f"{self.when}{later}"
 
 
@@ -90,9 +97,10 @@ def read_choice(path):
             raise ChoiceError(f"{where}: campi ammessi {', '.join(sorted(CLIP_KEYS))}: {usage}")
         chosen = ChosenClip(recipe=_text(item, "recipe", where), description=_text(item, "description", where),
                             comment=_text(item, "comment", where), category=_text(item, "category", where, False),
-                            rejected=_text(item, "rejected", where, False), checked=item.get("checked", False))
-        if not isinstance(chosen.checked, bool):
-            raise ChoiceError(f"{where}: \"checked\" è true dopo il controllo a vista, altrimenti false")
+                            rejected=_text(item, "rejected", where, False), checked=item.get("checked", ""))
+        if not isinstance(chosen.checked, str):
+            raise ChoiceError(f"{where}: \"checked\" è il codice della versione controllata a vista, quello che "
+                              "remake scrive nel rapporto (per esempio \"checked\": \"3fa9c1\")")
         if not chosen.comment.endswith("?") or len(chosen.comment) < 8:
             raise ChoiceError(f"{where}: \"comment\" è la domanda del primo commento, vera e specifica sulla clip "
                               f"(finisce con ?): {chosen.comment!r}")
@@ -170,7 +178,7 @@ def report(day, job, profile, choice, outcomes, delivered, candidates):
              f"- Consegna: {len(delivered)} clip su {len(outcomes)} scelte · `{job['folder']}`", "", "## Consegnate"]
     for d in delivered:
         o = d.outcome
-        seen = "fatto" if o.chosen.checked else "**da fare**"
+        seen = "fatto" if o.seen else f"**da fare** (poi \"checked\": \"{o.version}\")"
         lines.append(f"- `{d.name}` ({d.schedule}) · {o.recipe_id} · momento {o.span} · hook \"{o.hook}\" · "
                      f"Cancello ok · controllo a vista: {seen}")
         lines += [f"  - attenzione: {n}" for n in o.notices]
@@ -194,7 +202,8 @@ def report(day, job, profile, choice, outcomes, delivered, candidates):
         lines += ["", "## Note", choice.note]
     lines += ["", "## Prima di mandare a Bogdan",
               f"- Controllo a vista su ogni foglio in `revisione/`: {' · '.join(BY_EYE)}.",
-              "- Tutto sì: `\"checked\": true` nella clip di scelta.json. Basta un no: `\"rejected\"` con il motivo. "
+              "- Tutto sì: `\"checked\": \"<codice>\"` nella clip di scelta.json, con il codice scritto qui sopra "
+              "(cambia a ogni montaggio: una clip rimontata va riguardata). Basta un no: `\"rejected\"` con il motivo. "
               "Poi rilancia lo stesso remake: non rimonta, rifà la Consegna.",
               "- Niente è stato pubblicato: le clip le pubblica Bogdan."]
     return "\n".join(lines) + "\n"

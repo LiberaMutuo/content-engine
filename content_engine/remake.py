@@ -54,17 +54,31 @@ class RemakeResult:
 
     @property
     def to_check(self):
-        """Delivered Clips still waiting for the visual check."""
-        return [d for d in self.delivered if not d.outcome.chosen.checked]
+        """Delivered Clips still waiting for the visual check of their current version."""
+        return [d for d in self.delivered if not d.outcome.seen]
 
 
-def _read_json(path, what):
+def _listing(path):
+    """work/<id>/shortlist.json, or None when there is none."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
-        raise ChoiceError(f"{what} {path} non si legge ({e}): cancellalo e rilancia remake")
+        raise ChoiceError(f"la shortlist {path} non si legge ({e}): cancellala e rilancia remake")
+    if not isinstance(data, dict) or not isinstance(data.get("source"), str):
+        raise ChoiceError(f"la shortlist {path} non dice da quale fonte viene: cancellala e rilancia remake")
+    return data
+
+
+def _stamp(path):
+    """work/<id ricetta>/remake.json: what the Clip was made from and its render notices. A broken one is just
+    made again."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def engine_version():
@@ -108,7 +122,7 @@ def make_clip(chosen, job, seen, rerender, version):
     rid = str(data.get("id") or path.stem)
     out = Outcome(recipe_id=rid, chosen=chosen, hook=str(data.get("hook", "")).replace("\n", " ").replace("*", ""))
     stamp_path = Path("work") / rid / "remake.json"
-    stamp = (_read_json(stamp_path, "il file") if is_valid_id(rid) else None) or {}
+    stamp = _stamp(stamp_path) if is_valid_id(rid) else {}
     if chosen.rejected:
         out.stage, out.reason = "a vista", chosen.rejected
         sheet = Path("out") / rid / f"{rid}.review.png"
@@ -145,6 +159,7 @@ def make_clip(chosen, job, seen, rerender, version):
         out.stage, out.reason = "montaggio", str(e)
         return out
     out.clip, out.sheet, out.notices = clip, checked.sheet, stamp.get("notices", []) + checked.notices
+    out.version = key[:6]
     if not checked.ok:
         out.stage, out.reason = "Cancello", "; ".join(checked.reasons)
         return out
@@ -168,11 +183,21 @@ def open_job(ref, rights, profile, remake_id, language, margin):
     if not is_valid_id(rid):
         raise RecipeError(f"--id non valido: {rid!r} (solo lettere, numeri, _ e -, senza spazi né /)")
     job = Job(rid, source, rights, prof, language, margin, Path("work") / rid)
-    listing = _read_json(job.work / "shortlist.json", "la shortlist")
-    if listing is not None and (listing.get("source") != source.ref or listing.get("rights") != rights):
-        raise RecipeError(f"work/{rid} è il lavoro di un'altra fonte o di altri diritti ({listing.get('source')}, "
+    listing = _listing(job.work / "shortlist.json")
+    if listing is not None and (not _same_fonte(listing["source"], source) or listing.get("rights") != rights):
+        raise RecipeError(f"work/{rid} è il lavoro di un'altra fonte o di altri diritti ({listing['source']}, "
                           f"{listing.get('rights')}): usa un altro --id")
     return job, listing
+
+
+def _same_fonte(stored, source):
+    """The Fonte of the shortlist is this one: the same link or file, or a file with the same name and, when the
+    old one is still there, the same size (the project folder was moved or copied)."""
+    if stored == source.ref:
+        return True
+    here, there = Path(source.ref), Path(stored)
+    return here.is_file() and here.name == there.name and (not there.exists()
+                                                           or there.stat().st_size == here.stat().st_size)
 
 
 def remake(ref, rights, profile, remake_id=None, language=None, rerender=False, margin=DEFAULT_MARGIN, today=None):
@@ -190,6 +215,10 @@ def remake(ref, rights, profile, remake_id=None, language=None, rerender=False, 
             result.candidates, result.notices = made.candidates, list(made.notices)
         return result
     choice = read_choice(job.work / "scelta.json")
+    notices = []
+    if listing is not None and job.language and listing.get("language") != job.language:
+        notices.append(f"la Shortlist è in {listing.get('language')}, le clip in {job.language}: i tempi delle "
+                       "parole nelle ricette vengono dalla Shortlist")
     version, seen = engine_version(), set()
     outcomes = [make_clip(chosen, job, seen, rerender, version) for chosen in choice.clips]
     folder = (Path("out") / "consegna" / job.remake_id).resolve()
@@ -198,4 +227,4 @@ def remake(ref, rights, profile, remake_id=None, language=None, rerender=False, 
                                       "folder": folder},
                         job.profile, choice, outcomes, (listing or {}).get("candidates", []))
     return RemakeResult(stage="consegna", remake_id=job.remake_id, folder=folder, delivered=delivered,
-                        discarded=[o for o in outcomes if not o.ok])
+                        discarded=[o for o in outcomes if not o.ok], notices=notices)
