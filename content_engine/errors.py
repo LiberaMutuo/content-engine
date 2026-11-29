@@ -27,3 +27,7 @@ class ProfileError(EngineError):
 
 class ChoiceError(EngineError):
     """A scelta.json (the Momenti Claude chose for a remake) that cannot be used."""
+
+
+class ScriptError(EngineError):
+    """A Script (the text of a reel, docs/adr/0008) that cannot be used."""

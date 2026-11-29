@@ -142,6 +142,23 @@ def test_zero_clips_is_an_empty_consegna_with_its_report(delivered):
     assert "0 clip" in done.stdout and "payoff non si vede" in (out / "RAPPORTO.md").read_text(encoding="utf-8")
 
 
+def test_texts_that_fail_the_copy_gate_stop_the_clip_before_the_montaggio(delivered):
+    folder, _ = delivered
+    write_choice(folder, [])
+    work = folder / "work" / "talk"
+    (work / "talk_05_testi.json").write_text(json.dumps({"id": "talk_05_testi", "segments": [[0.2, 6.6]],
+                                                         "hook": "THE *TEXTS*"}), encoding="utf-8")
+    (work / "scelta.json").write_text(json.dumps({"clips": [
+        {"recipe": "talk_05_testi.json", "description": "Fai 3.000€ al mese con le clip.",
+         "comment": "Nel mondo di oggi, ci credi?"}]}, ensure_ascii=False), encoding="utf-8")
+    done = run_remake("talk.mp4", "--diritti", "campagna", "--profilo", "cli", cwd=folder)
+    assert done.returncode == 0, done.stderr
+    assert "scartata · talk_05_testi · testi: descrizione: promessa di guadagno" in done.stdout
+    report = (folder / "out" / "consegna" / "talk" / "RAPPORTO.md").read_text(encoding="utf-8")
+    assert "talk_05_testi · testi" in report and "primo commento: frase da AI" in report
+    assert not (folder / "out" / "talk_05_testi").exists()             # not montata: the texts come first
+
+
 def remake_here(folder, **kwargs):
     from content_engine.remake import remake
     with pytest.MonkeyPatch.context() as mp:

@@ -9,6 +9,7 @@ from pathlib import Path
 from content_engine.errors import ChoiceError
 from content_engine.gate import BY_EYE
 from content_engine.moments import mmss
+from content_engine.script import is_question
 
 CLIP_KEYS = {"recipe", "description", "comment", "category", "rejected", "checked"}
 JOIN_GAP = 10.0             # Segmenti closer than this read as one stretch of the Fonte
@@ -38,7 +39,8 @@ class Outcome:
     """What happened to one chosen Clip."""
     recipe_id: str
     chosen: ChosenClip
-    stage: str = ""         # where it stopped: ricetta, montaggio, Cancello, a vista; "consegnata" when it passed
+    stage: str = ""         # where it stopped: testi, ricetta, montaggio, Cancello, a vista; "consegnata" when it
+                            # passed
     reason: str = ""
     clip: Path | None = None
     sheet: Path | None = None
@@ -101,7 +103,7 @@ def read_choice(path):
         if not isinstance(chosen.checked, str):
             raise ChoiceError(f"{where}: \"checked\" è il codice della versione controllata a vista, quello che "
                               "remake scrive nel rapporto (per esempio \"checked\": \"3fa9c1\")")
-        if not chosen.comment.endswith("?") or len(chosen.comment) < 8:
+        if not is_question(chosen.comment):
             raise ChoiceError(f"{where}: \"comment\" è la domanda del primo commento, vera e specifica sulla clip "
                               f"(finisce con ?): {chosen.comment!r}")
         name = chosen.recipe

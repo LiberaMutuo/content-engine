@@ -130,6 +130,57 @@ def remake_command(args):
     return 0
 
 
+def copy_gate_command(args):
+    import math
+    from pathlib import Path
+
+    from content_engine.copygate import WPS, check_script, check_text
+    from content_engine.errors import EngineError
+    from content_engine.script import load_script
+    path = Path(args.file)
+    try:
+        if args.secs is not None and not (math.isfinite(args.secs) and 0 < args.secs <= 3600):
+            raise EngineError("--secs sono i secondi che il testo deve durare letto a voce: un numero da 1 a 3600")
+        if args.wps is not None and not (math.isfinite(args.wps) and 0.5 <= args.wps <= 10):
+            raise EngineError("--wps sono le parole al secondo di chi legge: un numero tra 0,5 e 10 (di solito 2–3)")
+        if path.suffix.lower() == ".json":
+            if args.secs:
+                raise EngineError("--secs vale per i testi: uno Script ha già la sua durata in \"target_secs\"")
+            result = check_script(load_script(path), wps=args.wps or WPS)
+        else:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise EngineError(f"il testo {path} non si legge ({e}): controlla il percorso, serve un file .txt")
+            result = check_text(text, secs=args.secs, wps=args.wps or WPS)
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    print(f"esito: {'ok' if result.ok else 'scartato'}")
+    for reason in result.reasons:
+        print(f"  - {reason}")
+    return 0 if result.ok else GATE_DISCARDED
+
+
+def teleprompter_command(args):
+    from pathlib import Path
+
+    from content_engine.errors import EngineError
+    from content_engine.script import load_script, teleprompter
+    try:
+        text = teleprompter(load_script(args.script), hook=args.hook)
+        if args.out:
+            try:
+                Path(args.out).write_text(text, encoding="utf-8")
+            except OSError as e:
+                raise EngineError(f"non riesco a scrivere {args.out} ({e}): la cartella esiste?")
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    print(Path(args.out).resolve() if args.out else text, end="\n" if args.out else "")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m content_engine",
                                  description="Strumenti di creazione contenuti di Bogdan.")
@@ -172,6 +223,16 @@ def main(argv=None):
     p.add_argument("--max", dest="max_secs", type=float,
                    help="durata massima in secondi (di solito 18 per il gioco, 45 per il parlato)")
     p.set_defaults(run=gate_command)
+    p = sub.add_parser("copy-gate", help="il Cancello del copy: controlla uno Script (.json) o un testo")
+    p.add_argument("file", help="uno Script .json oppure un testo (caption, descrizione)")
+    p.add_argument("--secs", type=float, help="per un testo: i secondi che deve durare letto a voce")
+    p.add_argument("--wps", type=float, help="parole al secondo di chi legge (default 2,5)")
+    p.set_defaults(run=copy_gate_command)
+    p = sub.add_parser("teleprompter", help="il testo da leggere mentre registri, da uno Script")
+    p.add_argument("script", help="lo Script .json")
+    p.add_argument("--hook", type=int, default=1, help="quale delle tre versioni dell'hook (default 1)")
+    p.add_argument("--out", help="scrive il testo in questo file invece di stamparlo")
+    p.set_defaults(run=teleprompter_command)
     args = ap.parse_args(argv)
     return args.run(args)
 
