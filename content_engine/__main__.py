@@ -131,6 +131,7 @@ def remake_command(args):
 
 
 def copy_gate_command(args):
+    import math
     from pathlib import Path
 
     from content_engine.copygate import WPS, check_script, check_text
@@ -138,10 +139,10 @@ def copy_gate_command(args):
     from content_engine.script import load_script
     path = Path(args.file)
     try:
-        if args.secs is not None and args.secs <= 0:
-            raise EngineError("--secs sono i secondi che il testo deve durare letto a voce: un numero sopra 0")
-        if args.wps is not None and args.wps <= 0:
-            raise EngineError("--wps sono le parole al secondo di chi legge: un numero sopra 0 (di solito 2–3)")
+        if args.secs is not None and not (math.isfinite(args.secs) and 0 < args.secs <= 3600):
+            raise EngineError("--secs sono i secondi che il testo deve durare letto a voce: un numero da 1 a 3600")
+        if args.wps is not None and not (math.isfinite(args.wps) and 0.5 <= args.wps <= 10):
+            raise EngineError("--wps sono le parole al secondo di chi legge: un numero tra 0,5 e 10 (di solito 2–3)")
         if path.suffix.lower() == ".json":
             if args.secs:
                 raise EngineError("--secs vale per i testi: uno Script ha già la sua durata in \"target_secs\"")

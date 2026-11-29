@@ -66,6 +66,8 @@ def load_script(path):
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ScriptError(f"lo script {path} non c'è: controlla il percorso")
+    except OSError as e:
+        raise ScriptError(f"lo script {path} non si legge ({e}): serve un file .json")
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         raise ScriptError(f"{path} non è un JSON valido ({e}): correggilo e rilancia")
     where = path.name

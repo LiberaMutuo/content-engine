@@ -26,10 +26,14 @@ CONTRASTS = [               # "non è solo X, è Y": the most recognisable shape
 ]
 _NUM = r"\d[\d.,]*"
 _MONEY = r"(?:€|euro\b|eur\b|\$|dollari\b|dollars?\b|usd\b)"
-_PERIOD = (r"(?:(?:al|a|per|ogni|/)\s*(?:mese|settimana|giorno|month|week|day|mo)\b|mensil\w*|settimanal\w*"
-           r"|giornalier\w*|monthly|weekly|daily)")
+_PERIOD = (r"(?:(?:al|a|per|ogni|all'|l'|/)\s*(?:singol[oa]\s+|single\s+)?"
+           r"(?:mese|settimana|giorno|anno|month|week|day|year|mo|yr)\b"
+           r"|mensil\w*|settimanal\w*|giornalier\w*|annu\w*|monthly|weekly|daily|yearly|annually)")
 _AMOUNT = rf"(?:{_MONEY}\s*{_NUM}\s*(?:k\b|mila\b)?|{_NUM}\s*(?:k\b|mila\b)?\s*{_MONEY}|{_NUM}\s*(?:k\b|mila\b))"
-MONEY_PERIOD = re.compile(rf"(?P<amount>{_AMOUNT})(?:\s+[\w']+){{0,2}}\s*{_PERIOD}")
+MONEY = re.compile(_AMOUNT)
+MONEY_PERIOD = re.compile(rf"(?P<amount>{_AMOUNT})(?:\s+[\w']+){{0,3}}\s*{_PERIOD}")
+MADE_MONEY = re.compile(rf"\b(?:fai|faccio|facciamo|fate|fanno|fare|make|makes|making|made)\s+(?:[\w']+\s+){{0,2}}"
+                        rf"{_AMOUNT}")                                    # "fai 5.000€", "made $10k"
 MADE_PERIOD = re.compile(rf"\b(?:fai|faccio|facciamo|fate|fanno|fare|make|makes|making|made)\s+(?:[\w']+\s+){{0,2}}"
                          rf"(?P<amount>{_NUM})\s*(?:k\b|mila\b)?\s*{_PERIOD}")          # "faccio 3000 al mese"
 EARN = re.compile(r"\b(?:guadagn\w*|incass\w*|port\w* a casa|entrat\w*|rendit\w*|fattur\w*|stipendi\w*|arriv\w* a"
@@ -46,6 +50,8 @@ PROMISES = [
     re.compile(r"\b(?:reddit\w*|rendit\w*|entrat\w*|guadagn\w*|income|soldi|money)\s+passiv\w*|\bpassive income\b"),
     re.compile(r"\b(?:soldi|guadagn\w*|money)\b[^.!?\n]{0,40}\b(?:facil\w*|easy)\b"
                r"|\b(?:facil\w*|easy)\b[^.!?\n]{0,40}\b(?:soldi|guadagn\w*|money)\b"),
+    re.compile(r"\b(?:[4-7]|quattro|cinque|sei|sette) cifre\b|\b(?:five|six|seven|[5-7])[- ]figures?\b"
+               r"|\b\w*mila (?:euro|€|dollari)|\bmille (?:euro|€|dollari)|\bmilion\w* di (?:euro|dollari)"),
     re.compile(r"\bget rich\b|\bdiventa(?:re)? ricc\w*|\bsenza (?:fare niente|sforzo|fatica)\b"
                r"|\bwithout (?:doing anything|any effort|effort)\b"),
 ]
@@ -121,18 +127,25 @@ def _emoji(text):
 def _promises(plain):
     """The money promises of a text, sentence by sentence (docs/adr/0008). Strict on purpose: a false alarm costs a
     rewrite, a promise that passes costs the trust of the audience.
-    - an amount of money a period, unless the sentence says it is a price and nothing says it is earned;
-    - "faccio 3000 al mese": a bare number a period right after a verb of making;
-    - a guarantee next to money or results, or with an amount a period (a guaranteed discount is no promise);
-    - passive or easy money, getting rich, no effort."""
+    - an amount of money a period (a day, a week, a month, a year), unless the sentence says it is a price and
+      nothing says it is earned;
+    - an amount of money earned, a period or not ("ho guadagnato 12.000€ in 30 giorni");
+    - an amount right after a verb of making ("fai 5.000€", "made $10k", "faccio 3000 al mese");
+    - a guarantee next to money or results, or with an amount (a guaranteed discount is no promise);
+    - figures in words ("tremila euro", "a 4 cifre", "six figures"), passive or easy money, getting rich."""
     hits = []
     for sentence in re.split(r"[.!?]+(?=\s|$)|\n+", plain):      # not inside 3.000 or 2,5
-        money, made = MONEY_PERIOD.search(sentence), MADE_PERIOD.search(sentence)
-        if money and (EARN.search(sentence) or not PRICE.search(sentence)):
+        money, period = MONEY.search(sentence), MONEY_PERIOD.search(sentence)
+        earned = EARN.search(sentence)
+        if period and (earned or not PRICE.search(sentence)):
+            hits.append(period.group(0))
+        elif money and earned:                                  # "ho guadagnato 12.000€ in 30 giorni"
             hits.append(money.group(0))
-        elif made:
-            hits.append(made.group(0))
-        if (GUARANTEED.search(sentence) or (GUARANTEE.search(sentence) and money)) and not DISCOUNT.search(sentence):
+        for pattern in (MADE_MONEY, MADE_PERIOD):               # "fai 5.000€", "faccio 3000 al mese"
+            made = pattern.search(sentence)
+            if made:
+                hits.append(made.group(0))
+        if GUARANTEE.search(sentence) and (GUARANTEED.search(sentence) or money) and not DISCOUNT.search(sentence):
             hits.append(GUARANTEE.search(sentence).group(0))
     hits += [m.group(0) for pattern in PROMISES for m in [pattern.search(plain)] if m]
     return list(dict.fromkeys(h.strip() for h in hits))

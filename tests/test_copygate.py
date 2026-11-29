@@ -121,6 +121,12 @@ def test_ordinary_texts_are_not_stopped(text):
     "Il piano è semplice: 5.000€ mensili dal secondo mese.",
     "I miei studenti arrivano a 3.000€ al mese con l'abbonamento.",
     "Paghi 97 € una volta e porti a casa 2.000 € al mese.",
+    "Con l'abbonamento fai 5.000€ al mese.", "Paga la quota e i miei studenti fanno 3.000€ al mese.",
+    "Guadagni 36.000€ all'anno da casa.", "$120k a year from faceless channels.",
+    "Ho guadagnato 12.000€ in 30 giorni con il clipping.", "I made $10k last month clipping streamers.",
+    "Tremila euro al mese con i video faceless.", "Uno stipendio a 4 cifre ogni mese.",
+    "Six figures from clipping, in 90 days.", "2.000€ ogni singolo mese con i faceless.",
+    "10k in 30 giorni, ti garantisco.",
 ])
 
 def test_money_promises_in_other_words_are_stopped(text):
@@ -270,11 +276,26 @@ def test_copy_gate_command_on_a_failing_script(tmp_path):
     assert "durata" in run.stdout
 
 
-@pytest.mark.parametrize("extra, word", [(["--wps", "-1"], "--wps"), (["--secs", "30"], "--secs"),
-                                         (["--secs", "-5"], "--secs")])
+@pytest.mark.parametrize("extra, word", [(["--wps", "-1"], "--wps"), (["--wps", "1e-320"], "--wps"),
+                                         (["--secs", "30"], "--secs")])
 def test_copy_gate_command_refuses_options_that_make_no_sense(tmp_path, extra, word):
     run = cli("copy-gate", str(write(tmp_path, script())), *extra)
     assert run.returncode == 1 and word in run.stderr and "Traceback" not in run.stderr
+
+
+@pytest.mark.parametrize("secs", ["-5", "nan", "inf"])
+def test_copy_gate_command_refuses_lengths_that_are_no_length(tmp_path, secs):
+    path = tmp_path / "caption.txt"
+    path.write_text(CLEAN, encoding="utf-8")
+    run = cli("copy-gate", str(path), "--secs", secs)
+    assert run.returncode == 1 and "--secs" in run.stderr and "Traceback" not in run.stderr
+
+
+@pytest.mark.parametrize("command", ["copy-gate", "teleprompter"])
+def test_a_folder_named_like_a_script_is_an_error(tmp_path, command):
+    (tmp_path / "d.json").mkdir()
+    run = cli(command, str(tmp_path / "d.json"))
+    assert run.returncode == 1 and "errore:" in run.stderr and "Traceback" not in run.stderr
 
 
 def test_teleprompter_command_on_a_folder_that_is_not_there(tmp_path):
