@@ -10,6 +10,7 @@ from pathlib import Path
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SPEECH_MODEL = ASSETS / "models" / "speech.rnnn"
 ANTON = ASSETS / "fonts" / "Anton-Regular.ttf"
+ARCHIVO = ASSETS / "fonts" / "ArchivoBlack-Regular.ttf"
 FONTS = {"font Inter": "Inter:black", "font Noto Color Emoji": "Noto Color Emoji"}
 RUN_SETUP = "lancia ./setup.sh"
 REINSTALL_FFMPEG = "questo ffmpeg è incompleto: reinstalla il pacchetto completo (apt install ffmpeg)"
@@ -99,6 +100,8 @@ def run_checks():
         Check("effetti sonori nostri (sintetizzati dal motore)", _sounds_made(),
               hint="numpy manca o la cartella assets/sfx non è scrivibile"),
         Check("font Anton (cartelli di salto temporale)", ANTON.is_file(), hint="manca assets/fonts/Anton-Regular.ttf"),
+        Check("font Archivo Black (brand Bogdan Iancu e Buzzcut)", ARCHIVO.is_file(),
+              hint="manca assets/fonts/ArchivoBlack-Regular.ttf"),
     ]
     checks += [Check(name, _font_ok(pattern), hint=RUN_SETUP) for name, pattern in FONTS.items()]
     checks.append(Check("blender (bpy, facoltativo: solo per la Fase 3)", _has_module("bpy"), required=False,

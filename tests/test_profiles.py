@@ -273,3 +273,28 @@ def test_the_command_checks_a_profile(tmp_path):
     assert "orari: 17:30 · 20:00 · 01:00" in ok.stdout
     missing = run_profile("nessuno", cwd=tmp_path)
     assert missing.returncode == 1 and "nessuno" in missing.stderr and "Traceback" not in missing.stderr
+
+
+def test_the_brand_font_archivo_black_ships_with_the_engine():
+    """The font of Bogdan Iancu and Buzzcut (content-engine-dati): static, in assets/fonts with its licence, the
+    subtitles ask for the same face the hook draws."""
+    from content_engine.overlays import FONTS, face_name, font_family, is_variable, shipped
+    assert font_family("archivo black") == "Archivo Black"
+    assert shipped("Archivo Black") and not is_variable("Archivo Black")
+    assert face_name("Archivo Black", "Black") == "Archivo Black"
+    assert (FONTS / "OFL-ArchivoBlack.txt").is_file()
+
+
+def test_a_profile_in_the_brand_colours_is_accepted(tmp_path):
+    """Antracite, white and lime: the lime is the highlight and the box, the accent on the white hook box is the dark
+    lime (the light one does not read on white)."""
+    from content_engine.profiles import find_profile
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "brand.json").write_text(json.dumps(
+        {"name": "Brand", "font": "Archivo Black",
+         "colors": {"accent": "#5A8C00", "highlight": "#C6FF00", "box": "#C6FF00"}}), encoding="utf-8")
+    p = find_profile("brand", tmp_path)
+    assert p.brand.font == "Archivo Black" and p.brand.highlight == (0xC6, 0xFF, 0x00)
+    (tmp_path / "profiles" / "lime.json").write_text(json.dumps({"colors": {"accent": "#C6FF00"}}), encoding="utf-8")
+    with pytest.raises(EngineError, match="troppo chiaro"):
+        find_profile("lime", tmp_path)
