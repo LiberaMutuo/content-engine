@@ -1,0 +1,206 @@
+"""Cancello del copy (docs/adr/0008): every text Bogdan posts or says passes deterministic checks before it reaches
+him. Tested from outside: a text or a Script in, `esito` and the reasons out; the command line as Bogdan uses it."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from content_engine.copygate import (AI_PHRASES, check_post, check_script, check_text, load_script, read_phrases,
+                                     teleprompter)
+from content_engine.errors import EngineError
+
+ROOT = Path(__file__).resolve().parents[1]
+CLEAN = ("Una live di 7 ore diventa 2 clip mentre faccio altro.\n"
+         "Ti spiego come lavora il motore che ho costruito per Buzzcut.")
+
+
+def script(**over):
+    data = {
+        "id": "bi_01_motore", "profile": "bogdan-iancu", "format": "parlato", "target_secs": 18,
+        "idea": "Montare a mano una live di 7 ore non ha più senso.",
+        "hooks": ["Ho smesso di montare a mano.", "7 ore di live, zero tagli fatti da me.",
+                  "Il mio editor non dorme mai."],
+        "beats": [{"text": "Prendo una live di 7 ore di Brett e la do al motore."},
+                  {"text": "Lui trova i momenti, io scelgo e controllo.", "improvise": True},
+                  {"text": "In 40 minuti ho 2 clip pronte con i testi."}],
+        "cta": "Scrivimi CLIP nei commenti.",
+        "claims": [{"text": "live di 7 ore, 2 clip in 40 minuti", "source": "prova del 28/11/2026, ticket #11"}],
+        "caption": "Una live di 7 ore, 2 clip pronte: così lavora il motore di Buzzcut.",
+        "comment": "Quante ore passi a montare ogni settimana?"}
+    data.update(over)
+    return data
+
+
+def write(tmp_path, data, name="bi_01_motore.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def cli(*args, cwd=None):
+    return subprocess.run([sys.executable, "-m", "content_engine", *args], capture_output=True, text=True,
+                          cwd=cwd or ROOT)
+
+
+# --- plain texts -------------------------------------------------------------------------------------------------
+
+def test_a_clean_text_passes():
+    result = check_text(CLEAN)
+    assert result.ok, result.reasons
+
+
+@pytest.mark.parametrize("text, word", [
+    ("Nel mondo di oggi montare a mano è finito.\nLo dico da 7 anni.", "frase da AI"),
+    ("In today's world editing by hand is over.\n7 hours of live.", "frase da AI"),
+    ("Non è solo un video, è una macchina da clip.\nCiao.", "contrasto da AI"),
+    ("It's not just a tool, it's a team.\nBye.", "contrasto da AI"),
+    ("Prima — poi — infine — ancora.\nFine.", "trattini lunghi"),
+    ("Clip 🔥 fatte 🚀 bene 💀 subito ✅", "emoji"),
+    ("Con il clipping fai 3.000€ al mese.\nFidati.", "promessa di guadagno"),
+    ("Reddito passivo con i faceless.\nProvalo.", "promessa di guadagno"),
+    ("Guadagno garantito dal primo giorno.\nSul serio.", "promessa di guadagno"),
+    ("Easy money with clipping.\nTry it.", "promessa di guadagno"),
+    ("Una live diventa 2 clip.\nLink in bio e commenta CLIP.", "chiamate all'azione"),
+    ("\nUna live diventa 2 clip.", "hook"),
+    ("Una live di sette ore, scelta e tagliata in automatico dal motore che ho costruito da solo, diventa due "
+     "clip pronte con i testi mentre io faccio altro e non tocco niente.\nSul serio.", "hook"),
+])
+def test_each_rule_has_a_text_it_stops(text, word):
+    result = check_text(text)
+    assert not result.ok
+    assert any(r.startswith(word) for r in result.reasons), result.reasons
+
+
+def test_the_spoken_length_is_measured_when_a_length_is_given():
+    words = "Una prima riga corta.\n" + " ".join(["parola"] * 96)    # 100 words at 2.5 a second: 40 s
+    assert check_text(words, secs=40).ok
+    late = check_text(words, secs=20)
+    assert any(r.startswith("durata") and "40 s" in r for r in late.reasons), late.reasons
+    assert check_text(words, secs=20, wps=5).ok             # Bogdan speaks fast: 20 s
+
+
+def test_ai_phrases_match_whole_words_only():
+    assert check_text("Il nostro lavoro elevato.\nPunto.").ok       # "elevato" is not "elevare il tuo"
+    assert not check_text("Immergiamoci nel clipping.\nPunto.").ok
+
+
+# --- the list of AI phrases --------------------------------------------------------------------------------------
+
+def test_the_list_of_ai_phrases_is_clean():
+    lines = [ln for ln in AI_PHRASES.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert len(lines) >= 30
+    assert all(ln == ln.strip().lower() for ln in lines)
+    assert len(lines) == len(set(lines))
+    assert set(read_phrases()) == set(lines)
+
+
+# --- Script ------------------------------------------------------------------------------------------------------
+
+def test_a_good_script_passes(tmp_path):
+    result = check_script(load_script(write(tmp_path, script())))
+    assert result.ok, result.reasons
+
+
+@pytest.mark.parametrize("over, word", [
+    ({"hooks": ["Uno.", "Due."]}, "hook"),
+    ({"hooks": ["Ho smesso di montare a mano.", "Ho smesso di montare a mano.", "Altro."]}, "hook"),
+    ({"hooks": ["Ho smesso di montare a mano perché ogni settimana perdevo ore e ore davanti al computer.",
+                "Due.", "Tre."]}, "hook"),
+    ({"idea": "Il motore taglia. Io controllo.", }, "più di un'idea"),
+    ({"beats": [{"text": f"Punto {n}."} for n in range(7)]}, "più di un'idea"),
+    ({"hooks": ["Ho smesso di montare.", "Basta tagli fatti da me.", "Il mio editor non dorme."],
+      "idea": "Montare a mano non ha più senso.",
+      "beats": [{"text": "Prendo una live e la do al motore."}, {"text": "Lui trova i momenti."}],
+      "claims": []}, "niente di concreto"),
+    ({"claims": []}, "numero senza fonte"),
+    ({"target_secs": 60}, "durata"),
+    ({"beats": [{"text": "Nel mondo di oggi prendo una live di 7 ore."}]}, "frase da AI"),
+    ({"cta": "Seguimi e commenta CLIP."}, "chiamate all'azione"),
+    ({"caption": "Fai 2.000€ al mese con le clip."}, "caption: promessa di guadagno"),
+])
+def test_each_script_rule_has_a_script_it_stops(tmp_path, over, word):
+    result = check_script(load_script(write(tmp_path, script(**over))))
+    assert not result.ok
+    assert any(r.startswith(word) for r in result.reasons), result.reasons
+
+
+@pytest.mark.parametrize("over, word", [
+    ({"format": "danza"}, "format"),
+    ({"target_secs": "trenta"}, "target_secs"),
+    ({"beats": []}, "beats"),
+    ({"beats": [{"testo": "x"}]}, "beats"),
+    ({"claims": [{"text": "7 ore"}]}, "source"),
+    ({"comment": "commenta qui"}, "comment"),
+    ({"id": "con spazi"}, "id"),
+    ({"durata": 30}, "durata"),
+])
+def test_a_broken_script_says_what_is_wrong(tmp_path, over, word):
+    with pytest.raises(EngineError, match=word):
+        load_script(write(tmp_path, script(**over)))
+
+
+def test_a_script_that_is_not_json_says_so(tmp_path):
+    path = tmp_path / "rotto.json"
+    path.write_text("{non json", encoding="utf-8")
+    with pytest.raises(EngineError, match="JSON"):
+        load_script(path)
+
+
+def test_teleprompter_has_short_lines_and_marks_what_to_improvise(tmp_path):
+    text = teleprompter(load_script(write(tmp_path, script())), hook=2)
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    assert lines[0] == "7 ore di live,"          # split where the voice breaks
+    assert all(len(ln.replace("[A BRACCIO] ", "").split()) <= 7 for ln in lines)
+    assert any(ln.startswith("[A BRACCIO]") and "momenti" in ln for ln in lines)
+    assert lines[-1].endswith("nei commenti.")
+
+
+def test_teleprompter_hook_number_is_checked(tmp_path):
+    with pytest.raises(EngineError, match="hook"):
+        teleprompter(load_script(write(tmp_path, script())), hook=4)
+
+
+# --- the texts of a Consegna -------------------------------------------------------------------------------------
+
+def test_post_texts_pass_when_clean():
+    assert check_post("she told him to put the car on the roof. so he did 💀 who's the real boss here?",
+                      "would you have put the car on the roof too?").ok
+
+
+def test_post_texts_stop_promises_and_ai_phrases():
+    result = check_post("Fai 1000€ al mese con questo trucco.", "Nel mondo di oggi, tu che ne pensi?")
+    assert not result.ok
+    assert any(r.startswith("descrizione: promessa di guadagno") for r in result.reasons), result.reasons
+    assert any(r.startswith("primo commento: frase da AI") for r in result.reasons), result.reasons
+
+
+# --- command line ------------------------------------------------------------------------------------------------
+
+def test_copy_gate_command_on_a_clean_text(tmp_path):
+    path = tmp_path / "caption.txt"
+    path.write_text(CLEAN, encoding="utf-8")
+    run = cli("copy-gate", str(path))
+    assert run.returncode == 0, run.stderr
+    assert "esito: ok" in run.stdout
+
+
+def test_copy_gate_command_on_a_failing_script(tmp_path):
+    run = cli("copy-gate", str(write(tmp_path, script(target_secs=60))))
+    assert run.returncode == 3
+    assert "esito: scartato" in run.stdout
+    assert "durata" in run.stdout
+
+
+def test_copy_gate_command_on_a_broken_script_is_an_error(tmp_path):
+    run = cli("copy-gate", str(write(tmp_path, script(format="danza"))))
+    assert run.returncode == 1
+    assert "errore:" in run.stderr and "Traceback" not in run.stderr
+
+
+def test_teleprompter_command_writes_the_file(tmp_path):
+    out = tmp_path / "prompter.txt"
+    run = cli("teleprompter", str(write(tmp_path, script())), "--hook", "3", "--out", str(out))
+    assert run.returncode == 0, run.stderr
+    assert out.read_text(encoding="utf-8").splitlines()[0] == "Il mio editor non dorme mai."

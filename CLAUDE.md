@@ -24,6 +24,7 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 - Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con sottotitoli, Note, Domanda finale e hook kinetic; l'hook box o card è disegnato nel video). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
 - Dal video lungo alla Consegna: `python3 -m content_engine remake <fonte> --diritti <base> --profilo <nome>` (procedura sotto).
 - Cancello di una clip montata: `python3 -m content_engine gate out/<id>/<id>.mp4` → `esito: ok` o `esito: scartata` con i motivi, più il Foglio di revisione `out/<id>/<id>.review.png` (vedi il passo 5 della procedura).
+- Cancello del copy su uno Script o un testo: `python3 -m content_engine copy-gate <script.json | testo.txt> [--secs 30]` → `esito: ok` o `esito: scartato` con i motivi (ADR 0008). Teleprompter da uno Script: `python3 -m content_engine teleprompter <script.json> --hook 2 [--out file.txt]`.
 - Controllo di un Profilo cliente o canale: `python3 -m content_engine profile <nome>` (file in `profiles/<nome>.json`, ADR 0006).
 - Test: `python3 -m pytest` (scarica una volta il modello Whisper `base`, ~140 MB).
 
@@ -74,6 +75,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
     "note": "streamer espressivo: la clip punta sulla sua reazione"}
    ```
    - `description`: la frase del post, meglio se chiude con una domanda (regola dello Studio); hashtag, `@account` e `#ad` (solo se la campagna è a pagamento) li aggiunge la Consegna dal Profilo.
+   - `description` e `comment` passano dal Cancello del copy prima del montaggio (frasi da AI, promesse di guadagno, più di una chiamata all'azione, hook oltre i primi 125 caratteri): se non passano, la clip si ferma alla tappa `testi` con i motivi. Correggi il testo e rilancia.
    - `comment`: la domanda del primo commento, vera e specifica sulla clip (una scelta, un "quanto dureresti tu"), mai "like e segui"; finisce con `?`.
    - `discarded`: i Candidati della Shortlist che non hai scelto e perché: finiscono nel rapporto. `note`: quello che Bogdan deve sapere.
    - dopo il controllo a vista: `"checked": "3fa9c1"` (il codice che remake ha stampato per quella clip) sulle clip che vanno, `"rejected": "volto tagliato"` su quelle che no. Una clip scartata esce dalla Consegna e finisce nel rapporto con il motivo.
@@ -101,7 +103,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
 6. **Consegna** (la scrive `remake`) in `out/consegna/<id>/`:
    - le clip passate, rinominate con l'orario consigliato (`ore1730_<id>_01_slug.mp4`; orari dal Profilo, `slots`; di default quelli dello Studio per il pubblico USA);
    - `TESTI_<data>.txt`: per ogni clip orario, categoria, momento della fonte, descrizione con hashtag (e `#ad` se la campagna è a pagamento), primo commento e checklist;
-   - `RAPPORTO.md`: fonte, clip consegnate, clip scartate con il motivo (ricetta, montaggio, Cancello, a vista), Candidati non scelti, note;
+   - `RAPPORTO.md`: fonte, clip consegnate, clip scartate con il motivo (testi, ricetta, montaggio, Cancello, a vista), Candidati non scelti, note;
    - `revisione/`: i Fogli di revisione di tutte le clip montate.
    Rileggi il rapporto e fai il controllo a vista (`checked` o `rejected`, poi rilancia). Quando il rapporto non ha più clip "da fare", manda a Bogdan le clip e il file TESTI con un messaggio di 3–4 righe in italiano. **Non pubblicare mai**: le pubblica Bogdan.
 

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from content_engine.copygate import check_post
 from content_engine.delivery import Outcome, deliver, read_choice, source_span
 from content_engine.errors import ChoiceError, EngineError, RecipeError
 from content_engine.gate import gate
@@ -127,6 +128,10 @@ def make_clip(chosen, job, seen, rerender, version):
         out.stage, out.reason = "a vista", chosen.rejected
         sheet = Path("out") / rid / f"{rid}.review.png"
         out.sheet, out.notices = (sheet if sheet.is_file() else None), stamp.get("notices", [])
+        return out
+    texts = check_post(chosen.description, chosen.comment)
+    if not texts.ok:                                # the Cancello del copy, before any montaggio
+        out.stage, out.reason = "testi", "; ".join(texts.reasons)
         return out
     problems = []
     if data.get("rights", job.rights) != job.rights:

@@ -1,0 +1,69 @@
+# Frasi da AI: il Cancello del copy (docs/adr/0008) boccia un testo che ne contiene una.
+# Una per riga, in minuscolo, parole intere. Le righe che iniziano con # sono commenti.
+# Si allunga quando un testo suona finto: aggiungi la frase e rilancia i test.
+# --- italiano
+nel mondo di oggi
+al giorno d'oggi
+nel panorama attuale
+nel panorama digitale
+in un mondo in cui
+in un'epoca in cui
+in un mondo sempre più
+scopriamo insieme
+scopri come
+immergiamoci
+tuffiamoci
+senza ulteriori indugi
+è fondamentale
+è importante sottolineare
+è importante notare
+vale la pena sottolineare
+in conclusione
+in sintesi
+rivoluzionario
+rivoluzionare
+sblocca il tuo potenziale
+libera il tuo potenziale
+il tuo potenziale nascosto
+porta il tuo business al livello successivo
+al livello successivo
+eleva il tuo
+elevare il tuo
+intraprendere un viaggio
+un vero e proprio viaggio
+a 360 gradi
+valore aggiunto
+fare la differenza
+preparati a
+tieniti forte
+allacciate le cinture
+ma non è tutto
+game changer
+cambia le regole del gioco
+non si tratta solo di
+# --- english
+in today's world
+in today's fast-paced
+in the realm of
+dive into
+let's dive
+deep dive
+delve
+unlock your potential
+unleash
+harness the power
+game-changer
+revolutionize
+revolutionary
+embark on a journey
+elevate your
+take your business to the next level
+to the next level
+seamless
+tapestry
+navigate the complexities
+it's important to note
+it's worth noting
+in conclusion
+buckle up
+without further ado

@@ -38,7 +38,8 @@ class Outcome:
     """What happened to one chosen Clip."""
     recipe_id: str
     chosen: ChosenClip
-    stage: str = ""         # where it stopped: ricetta, montaggio, Cancello, a vista; "consegnata" when it passed
+    stage: str = ""         # where it stopped: testi, ricetta, montaggio, Cancello, a vista; "consegnata" when it
+                            # passed
     reason: str = ""
     clip: Path | None = None
     sheet: Path | None = None

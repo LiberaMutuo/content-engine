@@ -130,6 +130,48 @@ def remake_command(args):
     return 0
 
 
+def copy_gate_command(args):
+    from pathlib import Path
+
+    from content_engine.copygate import WPS, check_script, check_text, load_script
+    from content_engine.errors import EngineError
+    path = Path(args.file)
+    try:
+        if path.suffix.lower() == ".json":
+            result = check_script(load_script(path), wps=args.wps or WPS)
+        else:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise EngineError(f"il testo {path} non si legge: {e}")
+            result = check_text(text, secs=args.secs, wps=args.wps or WPS)
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    print(f"esito: {'ok' if result.ok else 'scartato'}")
+    for reason in result.reasons:
+        print(f"  - {reason}")
+    return 0 if result.ok else GATE_DISCARDED
+
+
+def teleprompter_command(args):
+    from pathlib import Path
+
+    from content_engine.copygate import load_script, teleprompter
+    from content_engine.errors import EngineError
+    try:
+        text = teleprompter(load_script(args.script), hook=args.hook)
+    except EngineError as e:
+        print(f"errore: {e}", file=sys.stderr)
+        return 1
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(Path(args.out).resolve())
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m content_engine",
                                  description="Strumenti di creazione contenuti di Bogdan.")
@@ -172,6 +214,16 @@ def main(argv=None):
     p.add_argument("--max", dest="max_secs", type=float,
                    help="durata massima in secondi (di solito 18 per il gioco, 45 per il parlato)")
     p.set_defaults(run=gate_command)
+    p = sub.add_parser("copy-gate", help="il Cancello del copy: controlla uno Script (.json) o un testo")
+    p.add_argument("file", help="uno Script .json oppure un testo (caption, descrizione)")
+    p.add_argument("--secs", type=float, help="per un testo: i secondi che deve durare letto a voce")
+    p.add_argument("--wps", type=float, help="parole al secondo di chi legge (default 2,5)")
+    p.set_defaults(run=copy_gate_command)
+    p = sub.add_parser("teleprompter", help="il testo da leggere mentre registri, da uno Script")
+    p.add_argument("script", help="lo Script .json")
+    p.add_argument("--hook", type=int, default=1, help="quale delle tre versioni dell'hook (default 1)")
+    p.add_argument("--out", help="scrive il testo in questo file invece di stamparlo")
+    p.set_defaults(run=teleprompter_command)
     args = ap.parse_args(argv)
     return args.run(args)
 
