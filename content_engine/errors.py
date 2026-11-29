@@ -31,3 +31,7 @@ class ChoiceError(EngineError):
 
 class ScriptError(EngineError):
     """A Script (the text of a reel, docs/adr/0008) that cannot be used."""
+
+
+class FootageError(EngineError):
+    """A girato (Bogdan's own takes, one or more files) that cannot be cut."""

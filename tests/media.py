@@ -97,3 +97,38 @@ def fps_of(path):
                           "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True).stdout.strip()
     num, den = out.split("/")
     return float(num) / float(den)
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def make_speech(path, *parts):
+    """A take made of pieces of the fixture voices and silences: a number is that many seconds of silence,
+    (name, a, b) is the fixture `name` from a to b seconds (b None: to its end). Written at 48 kHz mono."""
+    inputs, labels = [], []
+    for k, part in enumerate(parts):
+        if isinstance(part, (int, float)):
+            inputs += ["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=mono:d={part}"]
+            labels.append(f"[{k}:a]aformat=sample_rates=48000:channel_layouts=mono[a{k}]")
+        else:
+            name, a, b = part
+            inputs += ["-i", str(FIXTURES / name)]
+            trim = f"atrim={a}" + (f":{b}" if b is not None else "")
+            labels.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=mono,{trim},asetpts=PTS-STARTPTS[a{k}]")
+    graph = ";".join(labels) + ";" + "".join(f"[a{k}]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph, str(path)], check=True)
+    return Path(path)
+
+
+def make_take(path, audio, size=(1080, 1920), color=None, fps=30):
+    """A phone-like take: a moving test picture (or a solid `color`) as long as the `audio` file."""
+    secs = float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                            "json", str(audio)], capture_output=True, text=True,
+                                           check=True).stdout)["format"]["duration"])
+    w, h = size
+    picture = (f"color=c={color}:s={w}x{h}:r={fps}:d={secs}" if color
+               else f"testsrc2=s={w}x{h}:r={fps}:d={secs},scroll=h=0.003")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", picture, "-i", str(audio),
+                    "-map", "0:v", "-map", "1:a", "-t", f"{secs:.3f}", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True)
+    return Path(path)

@@ -155,3 +155,21 @@ def test_an_unknown_language_code_is_refused_with_a_plain_message(code):
     from content_engine.errors import RecipeError
     with pytest.raises(RecipeError, match="lingua"):
         tr.check_language(code)
+
+
+# --- word by word, as said: the Trascrizione of a girato (ticket 13) --------------------------------------
+from tests.media import make_speech
+
+
+def test_verbatim_words_keep_the_restart_and_never_fall_into_the_silence(tmp_path):
+    # "Ciao a tutti! Oggi vi mostro come..." [1.6 s] "Ciao a tutti!" [1.5 s] "Oggi vi mostro ... minuto." [1 s]
+    src = make_speech(tmp_path / "take.wav", ("speech_it.opus", 0, 2.5), 1.6, ("speech_it.opus", 0, 0.9), 1.5,
+                      ("speech_it.opus", 1.1, None), 1.0)
+    result = tr.transcribe_verbatim(src, language="it")
+    assert result["language"] == "it"
+    text = " ".join(w[2] for w in result["words"]).lower()
+    assert text.count("ciao") == 2 and text.count("oggi") == 2 and "minuto" in text
+    for a, b, word in result["words"]:
+        for s, e in ((2.5, 4.1), (5.0, 6.5)):                   # the silences, with the VAD's little padding
+            assert b <= s + 0.2 or a >= e - 0.2, (word, a, b)
+    assert result["unheard"] == []

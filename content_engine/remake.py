@@ -1,6 +1,7 @@
 """remake: from a Fonte to the Consegna, in runs of the same command (docs/adr/0007).
 1. No scelta.json yet: the Shortlist (or the one already there, if it is of this Fonte and language), then a stop,
-   so that Claude chooses the Momenti and writes the Ricette and work/<id>/scelta.json.
+   so that Claude chooses the Momenti and writes the Ricette and work/<id>/scelta.json. For a girato (--girato,
+   docs/adr/0009) the Taglio instead: TAGLIO.md and a proposed Ricetta, for Claude to correct.
 2. With scelta.json: every chosen Ricetta montata (again only when something it is made from changed), passed
    through the Cancello, and the Consegna written: the Clips that passed, TESTI and RAPPORTO. Run it again after
    the visual check."""
@@ -11,13 +12,15 @@ from datetime import date
 from pathlib import Path
 
 from content_engine.copygate import check_post
+from content_engine.cut import PAUSE, cut_words, markdown
 from content_engine.delivery import Outcome, deliver, read_choice, source_span
 from content_engine.errors import ChoiceError, EngineError, RecipeError
+from content_engine.footage import default_id, footage_files, identity, make_copy
 from content_engine.gate import gate
 from content_engine.ids import is_valid_id
 from content_engine.profiles import find_profile
 from content_engine.recipe import RIGHTS, load_recipe, rights_problem
-from content_engine.sources import DEFAULT_MARGIN, open_source
+from content_engine.sources import DEFAULT_MARGIN, FileSource, open_source
 
 ENGINE = Path(__file__).resolve().parent
 
@@ -32,6 +35,8 @@ class Job:
     language: str | None
     margin: float
     work: Path
+    footage: list | None = None     # a girato: its files, in order (the Sorgente is their working copy)
+    notices: list = field(default_factory=list)
 
     @property
     def defaults(self):
@@ -44,10 +49,14 @@ class Job:
 
 @dataclass
 class RemakeResult:
-    stage: str                      # "shortlist" (stopped for the choice) or "consegna"
+    stage: str                      # "shortlist" or "taglio" (stopped for Claude) or "consegna"
     remake_id: str
     shortlist: Path | None = None
     candidates: int = 0
+    taglio: Path | None = None      # TAGLIO.md of a girato
+    recipe: Path | None = None      # its proposed Ricetta
+    girato_secs: float = 0.0
+    kept_secs: float = 0.0
     folder: Path | None = None      # the Consegna
     delivered: list = field(default_factory=list)       # Delivered
     discarded: list = field(default_factory=list)       # Outcome
@@ -172,27 +181,66 @@ def make_clip(chosen, job, seen, rerender, version):
     return out
 
 
-def open_job(ref, rights, profile, remake_id, language, margin):
+def open_job(ref, rights, profile, remake_id, language, margin, footage=False, fillers=False):
     """The job of a remake, checked before any work: rights, Profilo, language, Fonte, id, and that work/<id>/
-    belongs to this Fonte."""
+    belongs to this Fonte. `ref` is one Fonte, or for a girato (`footage`) a list of files and folders."""
     if rights not in RIGHTS:
         raise RecipeError(rights_problem(rights))
+    refs = [ref] if isinstance(ref, str) else list(ref)
+    if fillers and not footage:
+        raise RecipeError("--intercalari vale solo per un girato: aggiungi --girato")
     cwd = Path.cwd()
     prof = find_profile(profile, cwd)
     language = language or prof.language
     if language:
         from content_engine.transcript import check_language
         check_language(language)
-    source = open_source(ref, cwd, margin)
+    if footage:
+        return _footage_job(refs, rights, prof, remake_id, language, margin, cwd), None
+    if len(refs) != 1:
+        raise RecipeError("più file insieme sono un girato: aggiungi --girato")
+    if (cwd / refs[0]).is_dir():
+        raise RecipeError(f"{refs[0]} è una cartella: se è un girato, aggiungi --girato")
+    source = open_source(refs[0], cwd, margin)
     rid = remake_id or source.default_id
-    if not is_valid_id(rid):
-        raise RecipeError(f"--id non valido: {rid!r} (solo lettere, numeri, _ e -, senza spazi né /)")
+    _check_id(rid)
     job = Job(rid, source, rights, prof, language, margin, Path("work") / rid)
     listing = _listing(job.work / "shortlist.json")
     if listing is not None and (not _same_fonte(listing["source"], source) or listing.get("rights") != rights):
         raise RecipeError(f"work/{rid} è il lavoro di un'altra fonte o di altri diritti ({listing['source']}, "
                           f"{listing.get('rights')}): usa un altro --id")
+    if (job.work / "girato.json").exists():
+        raise RecipeError(f"work/{rid} è il lavoro di un girato: usa un altro --id")
     return job, listing
+
+
+def _check_id(rid):
+    if not is_valid_id(rid):
+        raise RecipeError(f"--id non valido: {rid!r} (solo lettere, numeri, _ e -, senza spazi né /)")
+
+
+def _footage_job(refs, rights, prof, remake_id, language, margin, cwd):
+    """The job of a girato: its files, and their working copy work/<id>/girato.mp4 (made when missing).
+    work/<id>/girato.json says which files it is made of."""
+    files = footage_files(refs, cwd)
+    rid = remake_id or default_id(refs, cwd)
+    _check_id(rid)
+    work = Path("work") / rid
+    if (work / "shortlist.json").exists():
+        raise RecipeError(f"work/{rid} è il lavoro di un video lungo, non di un girato: usa un altro --id")
+    stamp_path, same = work / "girato.json", identity(files)
+    known = _stamp(stamp_path) or None
+    if known is not None and (known.get("files") != same or known.get("rights") != rights):
+        names = ", ".join(str(f[0]) for f in known.get("files") or [])
+        raise RecipeError(f"work/{rid} è il lavoro di un altro girato ({names}, diritti {known.get('rights')}): "
+                          "usa un altro --id")
+    copy = work / "girato.mp4"
+    if known is None or not copy.is_file():
+        notices = make_copy(files, copy)
+        known = {"files": same, "paths": [str(p) for p in files], "rights": rights, "notices": notices}
+        stamp_path.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
+    return Job(rid, FileSource(copy), rights, prof, language, margin, work, footage=files,
+               notices=list(known.get("notices", [])))
 
 
 def _same_fonte(stored, source):
@@ -205,11 +253,64 @@ def _same_fonte(stored, source):
                                                            or there.stat().st_size == here.stat().st_size)
 
 
-def remake(ref, rights, profile, remake_id=None, language=None, rerender=False, margin=DEFAULT_MARGIN, today=None):
-    """One run of remake in the current folder (the project: profiles/, work/, out/)."""
+def _first_cut(job, fillers):
+    """Stage one of a girato: its word-by-word Trascrizione (made once), the Taglio, TAGLIO.md, taglio.json and
+    the proposed Ricetta (never over one already there: Claude may have corrected it)."""
+    from content_engine.media import streams
+    from content_engine.transcript import language_notice, print_progress, transcribe_verbatim
+    copy, notices, reused = job.source.path, list(job.notices), None
+    stat = copy.stat()
+    key = {"size": stat.st_size, "mtime": stat.st_mtime_ns, "language": job.language}
+    path = job.work / "trascrizione.json"
+    data = _stamp(path)
+    if data.get("key") == key and isinstance(data.get("words"), list):
+        reused = "trascrizione già pronta: riuso quella"
+    else:
+        data = {**transcribe_verbatim(copy, job.language, progress=print_progress), "key": key}
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    if note := language_notice(data, job.language):
+        notices.append(note)
+    duration = streams(copy).usable
+    cut = cut_words(data["words"], duration, fillers=fillers, unheard=data.get("unheard", []))
+    recipe = job.work / f"{job.remake_id[:72]}_01_reel.json"
+    if recipe.exists():
+        notices.append(f"la ricetta {recipe.name} c'è già (forse corretta da te): non la tocco; il Taglio nuovo è "
+                       "in TAGLIO.md")
+    else:
+        recipe.write_text(json.dumps({"id": recipe.stem, "segments": cut.segments, "hook": "", "layout": "auto",
+                                      "transcript": path.name}, ensure_ascii=False, indent=1), encoding="utf-8")
+    low, high = job.profile.min_secs, job.profile.max_secs
+    if high and cut.kept_secs > high:
+        notices.append(f"il taglio dura {cut.kept_secs:.0f} s, oltre i {high:g} s del Profilo: dividilo in più "
+                       "ricette o accorcialo")
+    if low and cut.kept_secs < low:
+        notices.append(f"il taglio dura {cut.kept_secs:.1f} s, sotto i {low:g} s del Profilo")
+    (job.work / "taglio.json").write_text(json.dumps({
+        "girato": [p.name for p in job.footage], "copy": str(copy), "language": data.get("language"),
+        "fillers": fillers, "pause": PAUSE, "duration": round(duration, 3), "kept_secs": round(cut.kept_secs, 3),
+        "kept_text": cut.kept_text, "segments": cut.segments,
+        "removed": [{"start": p.start, "end": p.end, "text": p.text, "reason": p.reason} for p in cut.removed],
+        "notes": cut.notes}, ensure_ascii=False, indent=1), encoding="utf-8")
+    sheet = job.work / "TAGLIO.md"
+    sheet.write_text(markdown(cut, {"id": job.remake_id, "files": [p.name for p in job.footage],
+                                    "copy": f"work/{job.remake_id}/{copy.name}", "language": data.get("language"),
+                                    "fillers": fillers, "recipe": recipe.name, "notices": notices}),
+                     encoding="utf-8")
+    return RemakeResult(stage="taglio", remake_id=job.remake_id, taglio=sheet.resolve(), recipe=recipe.resolve(),
+                        girato_secs=duration, kept_secs=cut.kept_secs,
+                        notices=([reused] if reused else []) + notices)
+
+
+def remake(ref, rights, profile, remake_id=None, language=None, rerender=False, margin=DEFAULT_MARGIN, today=None,
+           footage=False, fillers=False):
+    """One run of remake in the current folder (the project: profiles/, work/, out/). `footage`: `ref` is a
+    girato (files and folders, in order), cut with the Taglio instead of a Shortlist; `fillers`: its Taglio
+    takes the fillers out too."""
     from content_engine.shortlist import make_shortlist
-    job, listing = open_job(ref, rights, profile, remake_id, language, margin)
+    job, listing = open_job(ref, rights, profile, remake_id, language, margin, footage=footage, fillers=fillers)
     if not (job.work / "scelta.json").is_file():
+        if job.footage is not None:
+            return _first_cut(job, fillers)
         result = RemakeResult(stage="shortlist", remake_id=job.remake_id,
                               shortlist=(job.work / "SHORTLIST.md").resolve())
         if listing is not None and (not job.language or listing.get("language") == job.language):
@@ -228,8 +329,8 @@ def remake(ref, rights, profile, remake_id=None, language=None, rerender=False, 
     outcomes = [make_clip(chosen, job, seen, rerender, version) for chosen in choice.clips]
     folder = (Path("out") / "consegna" / job.remake_id).resolve()
     day = (today or date.today()).isoformat()
-    delivered = deliver(folder, day, {"id": job.remake_id, "source": job.source.ref, "rights": rights,
-                                      "folder": folder},
+    fonte = ", ".join(str(p) for p in job.footage) if job.footage is not None else job.source.ref
+    delivered = deliver(folder, day, {"id": job.remake_id, "source": fonte, "rights": rights, "folder": folder},
                         job.profile, choice, outcomes, (listing or {}).get("candidates", []))
     return RemakeResult(stage="consegna", remake_id=job.remake_id, folder=folder, delivered=delivered,
                         discarded=[o for o in outcomes if not o.ok], notices=notices)

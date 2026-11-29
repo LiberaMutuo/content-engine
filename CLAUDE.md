@@ -23,6 +23,7 @@ Strumenti di creazione contenuti di Bogdan (motore remake, fabbrica faceless, Bl
 - Controllo dell'ambiente: `python3 -m content_engine doctor`.
 - Montare una clip da una ricetta: `python3 -m content_engine render <ricetta.json>` → `out/<id>/<id>.mp4` (e `<id>.ass` con sottotitoli, Note, Domanda finale e hook kinetic; l'hook box o card è disegnato nel video). La Trascrizione si salva una volta per video (e per lingua forzata) in `work/transcripts/` ed è condivisa da shortlist e render. Sui video oltre i 30 minuti il render trascrive solo i suoi segmenti, con il modello migliore. Le righe `attenzione:` vanno lette (lingua incerta, sorgente muto).
 - Dal video lungo alla Consegna: `python3 -m content_engine remake <fonte> --diritti <base> --profilo <nome>` (procedura sotto).
+- Dal girato di Bogdan al reel: `python3 -m content_engine remake <file o cartella...> --girato --diritti proprio --profilo <nome> [--intercalari]` (procedura sotto, ADR 0009).
 - Cancello di una clip montata: `python3 -m content_engine gate out/<id>/<id>.mp4` → `esito: ok` o `esito: scartata` con i motivi, più il Foglio di revisione `out/<id>/<id>.review.png` (vedi il passo 5 della procedura).
 - Cancello del copy su uno Script o un testo: `python3 -m content_engine copy-gate <script.json | testo.txt> [--secs 30]` → `esito: ok` o `esito: scartato` con i motivi (ADR 0008). Teleprompter da uno Script: `python3 -m content_engine teleprompter <script.json> --hook 2 [--out file.txt]`.
 - Controllo di un Profilo cliente o canale: `python3 -m content_engine profile <nome>` (file in `profiles/<nome>.json`, ADR 0006).
@@ -106,6 +107,19 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
    - `RAPPORTO.md`: fonte, clip consegnate, clip scartate con il motivo (testi, ricetta, montaggio, Cancello, a vista), Candidati non scelti, note;
    - `revisione/`: i Fogli di revisione di tutte le clip montate.
    Rileggi il rapporto e fai il controllo a vista (`checked` o `rejected`, poi rilancia). Quando il rapporto non ha più clip "da fare", manda a Bogdan le clip e il file TESTI con un messaggio di 3–4 righe in italiano. **Non pubblicare mai**: le pubblica Bogdan.
+
+## Procedura: remake di un girato, dai pezzi registrati al reel
+Il girato è quello che Bogdan registra da sé (parlato, in movimento, dietro le quinte): uno o più file in ordine, oppure una cartella (i video in ordine naturale: "2" prima di "10"). Arriva dalla cartella collegata con l'app desktop di Claude o caricato in chat; il motore lavora su una copia (ADR 0009).
+`python3 -m content_engine remake <file o cartella...> --girato --diritti proprio --profilo bogdan-iancu [--intercalari] [--id slug]`
+1. **Prima passata**: unisce i file in `work/<id>/girato.mp4`, trascrive parola per parola (esitazioni e ripartenze comprese, `trascrizione.json`), fa il **Taglio** e si ferma. Scrive `TAGLIO.md`, `taglio.json` e la Ricetta proposta `work/<id>/<id>_01_reel.json`. Leggi le righe `attenzione:` (HDR, forma diversa, lingua incerta, durata fuori dal Profilo).
+   Il Taglio toglie le pause oltre 0,45 s, le ripartenze (resta l'ultima versione) e le riprese lasciate a metà; gli intercalari (ehm, uhm) solo con `--intercalari`.
+2. **Controllo del Taglio**: leggi `TAGLIO.md` dall'inizio alla fine.
+   - Ogni riga "tolta" deve essere davvero da togliere: una frase ripetuta apposta (una battuta detta due volte) il Taglio la prende per una ripartenza. Rimettila nei `segments`.
+   - "Da guardare": una parola troppo lunga può nascondere una ripartenza che la trascrizione non ha scritto; un suono senza parole può essere una frase persa; una frase interrotta che resta va tolta o tenuta a mano.
+   - Se il taglio è più lungo del Profilo, dividilo in più Ricette (`<id>_02_slug.json`...), ognuna con la sua storia.
+3. **Ricetta**: scrivi l'hook (vero, una sola `*parola*` d'accento; provalo con `copy-gate` su un file di testo) e, se serve, `beats`, `notes`, `ask`, `fixes`. I segmenti si correggono sui tempi di `TAGLIO.md` e `trascrizione.json`. Lascia `"transcript": "trascrizione.json"`: i sottotitoli devono dire le parole del Taglio. Una passata nuova non tocca mai la Ricetta: riscrive solo `TAGLIO.md`.
+4. **scelta.json**, poi rilancia lo stesso comando: da qui è la procedura del remake (passi 4–6 sopra), nei layout del parlato. Non ci sono Candidati: `discarded` resta vuoto.
+5. **Prova vera**: la prima volta con un girato nuovo di Bogdan guarda tutta la clip, non solo il Foglio di revisione: tagli troppo stretti o troppo larghi si sentono, non si vedono.
 
 ## Ricetta minima
 ```json

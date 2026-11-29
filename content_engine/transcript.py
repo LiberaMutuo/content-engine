@@ -93,6 +93,52 @@ def _transcribe_spans(spans, language, model, progress=None):
             "words": words}
 
 
+SAMPLE_RATE = 16000
+# The start of a talk as people say it. Given as the prompt, it makes Whisper write what is said, hesitations and
+# restarts too, instead of the cleaned-up text it was trained on (which drops a phrase said twice).
+VERBATIM = {
+    "it": "Ehm, allora, oggi vi... oggi vi mostro, cioè, vi mostro come, ehm, come si fa.",
+    "en": "Um, so, today I... today I'll show you, I mean, show you how, uh, how it's done.",
+}
+STRETCH_SILENCE_MS = 500        # a silence this long ends a stretch of speech
+STRETCH_PAD_MS = 150            # what the VAD keeps around a stretch
+STRETCH_MAX = 25                # seconds: a longer stretch is split
+
+
+def transcribe_verbatim(media, language=None, progress=None):
+    """The Trascrizione of a girato, word by word as said (docs/adr/0009). Each stretch of speech the VAD finds
+    is heard on its own: a phrase said twice is written twice, and no word falls into the silence around it.
+    Stretches with sound but no words come back as `unheard` [[start, end]], so the Taglio never drops them
+    without saying so."""
+    from faster_whisper import WhisperModel
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    audio = _load_audio(media)
+    total = len(audio) / SAMPLE_RATE
+    model = model_for(total)
+    whisper = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+    probability = 1.0
+    if language is None:
+        language, probability, _ = whisper.detect_language(audio, vad_filter=True)
+    stretches = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=STRETCH_SILENCE_MS,
+                                                        speech_pad_ms=STRETCH_PAD_MS, max_speech_duration_s=STRETCH_MAX))
+    words, unheard = [], []
+    for s in stretches:
+        a, b = s["start"] / SAMPLE_RATE, s["end"] / SAMPLE_RATE
+        segments, _ = whisper.transcribe(audio[s["start"]:s["end"]], language=language,
+                                         initial_prompt=VERBATIM.get(language), condition_on_previous_text=False,
+                                         word_timestamps=True, beam_size=5)
+        piece = [[round(max(a, a + w.start), 3), round(min(b, a + w.end), 3), w.word.strip()]
+                 for seg in segments for w in (seg.words or []) if w.word.strip()]
+        if piece:
+            words += piece
+        else:
+            unheard.append([round(a, 3), round(b, 3)])
+        if progress:
+            progress(b, total)
+    return {"language": language, "language_probability": round(float(probability), 3), "model": model,
+            "words": words, "unheard": unheard}
+
+
 def transcribe(media, language=None, progress=None):
     """Transcribe the whole of `media` on CPU, 20 minutes at a time. `progress(done_s, total_s)` after each piece."""
     total = _audio_seconds(media)

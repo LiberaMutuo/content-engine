@@ -102,12 +102,18 @@ def remake_command(args):
     from content_engine.remake import remake
     try:
         r = remake(args.source, args.rights, profile=args.profile, remake_id=args.id, language=args.language,
-                   rerender=args.rerender, margin=args.margin)
+                   rerender=args.rerender, margin=args.margin, footage=args.footage, fillers=args.fillers)
     except EngineError as e:
         print(f"errore: {e}", file=sys.stderr)
         return 1
     for note in r.notices:
         print(f"attenzione: {note}")
+    if r.stage == "taglio":
+        print(f"taglio pronto: {r.taglio} (girato {r.girato_secs:.1f} s → {r.kept_secs:.1f} s)")
+        print(f"ricetta proposta: {r.recipe}")
+        print(f"ora leggi TAGLIO.md, correggi la ricetta (hook, segmenti) e scrivi work/{r.remake_id}/scelta.json "
+              "come dice CLAUDE.md (remake di un girato), poi rilancia lo stesso comando")
+        return 0
     if r.stage == "shortlist":
         print(f"shortlist pronta: {r.shortlist} ({r.candidates} candidati)")
         print(f"ora scegli i Momenti, scrivi le ricette e work/{r.remake_id}/scelta.json come dice CLAUDE.md "
@@ -203,8 +209,13 @@ def main(argv=None):
     p.set_defaults(run=shortlist_command)
     p = sub.add_parser("remake", help="dalla Fonte alla Consegna: shortlist, poi (con scelta.json) montaggio, "
                                        "Cancello e Consegna")
-    p.add_argument("source", help="file video, link YouTube o VOD Twitch")
+    p.add_argument("source", nargs="+",
+                   help="file video, link YouTube o VOD Twitch; con --girato uno o più file o una cartella, in ordine")
     p.add_argument("--diritti", dest="rights", required=True, help="base dei diritti: campagna, cliente o proprio")
+    p.add_argument("--girato", dest="footage", action="store_true",
+                   help="i tuoi girati da montare: al posto della Shortlist, il Taglio di pause e ripartenze")
+    p.add_argument("--intercalari", dest="fillers", action="store_true",
+                   help="con --girato: il Taglio toglie anche ehm, uhm e simili")
     p.add_argument("--profilo", dest="profile", required=True,
                    help="il Profilo del cliente o del canale (profiles/<nome>.json)")
     p.add_argument("--id", help="nome della cartella di lavoro (di default dal nome del file o dal link)")
