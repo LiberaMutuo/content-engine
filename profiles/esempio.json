@@ -1,0 +1,13 @@
+{
+  "name": "Forno Esempio (cliente fittizio)",
+  "language": "it",
+  "colors": {"accent": "#B4461E", "highlight": "#FFC83C"},
+  "font": "Inter",
+  "logo": {"file": "esempio/logo.png", "w": 420},
+  "channel": {"name": "Forno Esempio", "handle": "@forno.esempio"},
+  "cta": "SEGUI IL FORNO\nPER LE NOVITÀ",
+  "hashtags": ["#fornoesempio", "#padova", "#panificio"],
+  "paid": false,
+  "min_secs": 15,
+  "max_secs": 45
+}

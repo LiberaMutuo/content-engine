@@ -18,3 +18,10 @@ __pycache__/
 # segreti
 .env
 *.key
+*.part
+
+# Profili veri: materiale dei clienti, fuori dal repository finché Bogdan non decide (ADR 0006). Solo l'esempio fittizio.
+/profiles/*
+!/profiles/README.md
+!/profiles/esempio.json
+!/profiles/esempio/
