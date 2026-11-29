@@ -138,6 +138,8 @@ def copy_gate_command(args):
     from content_engine.script import load_script
     path = Path(args.file)
     try:
+        if args.secs is not None and args.secs <= 0:
+            raise EngineError("--secs sono i secondi che il testo deve durare letto a voce: un numero sopra 0")
         if args.wps is not None and args.wps <= 0:
             raise EngineError("--wps sono le parole al secondo di chi legge: un numero sopra 0 (di solito 2–3)")
         if path.suffix.lower() == ".json":

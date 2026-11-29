@@ -22,13 +22,14 @@ Con la Fase 2 Bogdan registra da sé i suoi reel (pubblico italiano, business on
 - **Cancello del copy** (`content_engine.copygate`, comando `copy-gate`): regole deterministiche, nessun modello. Valgono per ogni testo: caption, descrizioni, hook, parlato e primo commento.
   - **Frasi da AI**: la lista in `assets/copy/frasi_ai.txt`, una per riga, cercate come parole intere. Solo frasi che fuori dai testi da AI non si usano: "dive into" o "rivoluzionario" restano fuori, perché in una clip di GTA o in una storia vera sono parole normali.
   - **Contrasto da AI**: "non è solo X, è Y" ("it's not just X, it's Y"). Senza "solo", "soltanto" o "semplicemente" la frase passa: "non è lontano: è a 5 minuti" è italiano normale.
-  - **Trattini e emoji**: più di 2 trattini lunghi; più di 3 emoji, contate come si vedono (una bandiera o una famiglia unita valgono una).
-  - **Promesse di guadagno**, frase per frase:
-    - una cifra di denaro a periodo ("3.000€ al mese", "10k al mese", "mensili") da 100 in su, se nella frase non c'è una parola di prezzo ("costa", "abbonamento", "accademia"...): sotto 100 o con un prezzo è un prezzo;
-    - una cifra a periodo insieme a un verbo di guadagno ("faccio 3000 al mese");
-    - una garanzia vicina a soldi o risultati ("ti garantisco 1000 euro": la consegna garantita passa);
+  - **Trattini e emoji**: più di 2 trattini lunghi (anche " – " con gli spazi; "45–70" è un intervallo); più di 3 emoji, contate come si vedono (una bandiera o una famiglia unita valgono una).
+  - **Promesse di guadagno**, frase per frase. Le frasi di un gioco (GTA, roleplay, "in game") restano fuori: lì i soldi sono parte della storia. È promessa:
+    - una cifra di denaro a periodo con un verbo di guadagno o di fare ("guadagni 3.000€ al mese", "fai 5k al mese"), anche se nella frase c'è "corso" o "accademia": è proprio lì che una promessa fa più danni;
+    - una cifra di denaro a periodo da 100 in su senza parole di prezzo o di risparmio ("3.000€ mensili"). Con "costa", "abbonamento", "affitto", "pacchetto", "risparmi" e simili, o sotto 100, è un prezzo;
+    - un numero nudo a periodo da 100 in su con un verbo di guadagno o di fare ("faccio 3000 al mese"). "Fai 3 allenamenti a settimana" no;
+    - una garanzia attaccata a soldi o risultati ("ti garantisco 1000 euro", "risultati garantiti") o in una frase con una cifra a periodo ("10k al mese garantiti"). "Consegna garantita" e "qualità garantita, clienti felici" passano;
     - reddito o entrate passive, soldi facili, "senza sforzo", "get rich".
-  - **Chiamate all'azione**: solo le forme rivolte a chi guarda ("seguimi", "scrivimi X nei commenti", "salvalo", "condividilo", "clicca sul link", "link in bio"...). "Il motore salva la clip" o "condividi lo schermo" non contano. Al massimo una per testo, nessuna nel primo commento, che è una domanda.
+  - **Chiamate all'azione**: solo le forme rivolte a chi guarda ("seguimi", "scrivimi X nei commenti", "salvalo", "condividilo", "clicca sul link", "link in bio"...). "Il motore salva la clip" o "condividi lo schermo" non contano. Anche "like e segui" e "segui per la parte 2". Al massimo una per testo, nessuna nel primo commento, che è una domanda.
   - **Hook**, nelle caption e nelle descrizioni: la prima riga non è vuota e la sua prima frase sta nei 125 caratteri che si vedono prima di "altro". È la misura di IG; anche TikTok e YouTube tagliano lì vicino. Da ricontrollare se le piattaforme cambiano.
 - **Sullo Script**, in più:
   - tre hook diversi, da 12 parole al massimo;

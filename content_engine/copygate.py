@@ -4,6 +4,7 @@ hides the hook or does not fit its length. The Script itself is in content_engin
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 AI_PHRASES = Path(__file__).resolve().parents[1] / "assets" / "copy" / "frasi_ai.txt"
@@ -31,14 +32,18 @@ _PERIOD = (r"(?:(?:al|a|per|ogni|/)\s*(?:mese|settimana|giorno|month|week|day|mo
            r"|giornalier\w*|monthly|weekly|daily)")
 _AMOUNT = rf"(?:{_MONEY}\s*{_NUM}\s*(?:k\b|mila\b)?|{_NUM}\s*(?:k\b|mila\b)?\s*{_MONEY}|{_NUM}\s*(?:k\b|mila\b))"
 MONEY_PERIOD = re.compile(rf"(?P<amount>{_AMOUNT})(?:\s+[\w']+){{0,2}}\s*{_PERIOD}")
-NUMBER_PERIOD = re.compile(rf"\b{_NUM}\s*(?:k\b|mila\b)?(?:\s*{_MONEY})?(?:\s+[\w']+){{0,2}}\s*{_PERIOD}")
-EARN = re.compile(r"\b(?:guadagn\w*|fai|faccio|facciamo|fanno|fare|incass\w*|porta\w* a casa|entrat\w*|rendit\w*"
-                  r"|fattur\w*|stipendi\w*|make|makes|making|made|earn\w*|income|profits?|revenue)\b")
+BARE_PERIOD = re.compile(rf"(?P<amount>\b{_NUM})\s*{_PERIOD}")       # "3000 al mese": a number straight before
+EARN = re.compile(r"\b(?:guadagn\w*|incass\w*|porta\w* a casa|entrat\w*|rendit\w*|fattur\w*|stipendi\w*|earn\w*"
+                  r"|income|profits?|revenue)\b")
+MAKE = re.compile(r"\b(?:fai|faccio|facciamo|fate|fanno|fare|make|makes|making|made)\b")
 PRICE = re.compile(r"\b(?:cost\w*|prezz\w*|abbonament\w*|paghi|pagare|pagh\w*|quota|iscrizion\w*|tariff\w*|soli"
-                   r"|accademia|corso|community|membership|prices?|subscriptions?)\b")
+                   r"|affitt\w*|noleggi\w*|pacchett\w*|risparmi\w*|canone|rata|rate|listino|iva|piano|prices?"
+                   r"|subscriptions?|rent\w*|save|saving\w*)\b")
+GAME = re.compile(r"\b(?:gta\w*|in[- ]game|nel gioco|heists?|rp|roleplay|server)\b")
 GUARANTEE = re.compile(r"\bgarant\w*|\bguarantee\w*")
-RESULTS = re.compile(r"[€$]|\b(?:soldi|euro|guadagn\w*|risultat\w*|views|visualizzazioni|follower\w*|clienti"
-                     r"|successo|vendite|money|income|results?|sales)\b")
+_RESULT = r"(?:soldi|euro|€|\$|guadagn\w*|risultat\w*|views|visualizzazioni|follower\w*|money|income|results?)"
+GUARANTEED = re.compile(rf"(?:\bgarant\w*|\bguarantee\w*)(?:\s+[\w']+){{0,2}}\s+\d*\s*{_RESULT}"
+                        rf"|{_RESULT}(?:\s+[\w']+){{0,2}}\s+(?:garant\w*|guarantee\w*)")
 PROMISES = [
     re.compile(r"\b(?:reddit\w*|rendit\w*|entrat\w*|guadagn\w*|income|soldi|money)\s+passiv\w*|\bpassive income\b"),
     re.compile(r"\b(?:soldi|guadagn\w*|money)\b[^.!?\n]{0,40}\b(?:facil\w*|easy)\b"
@@ -48,8 +53,10 @@ PROMISES = [
 ]
 CTAS = {
     "link in bio": r"\blink in (?:bio|descrizione)\b|\blink in (?:the )?(?:bio|description)\b",
-    "segui": r"\bseguimi\b|\bseguici\b|\bsegui (?:il (?:profilo|canale)|la pagina|questo (?:profilo|canale|account))\b"
+    "segui": r"\bseguimi\b|\bseguici\b|\bsegui per\b|\bsegui (?:il (?:profilo|canale)|la pagina|questo (?:profilo|canale|account))\b"
              r"|\bfollow (?:me|us|for)\b|\bfollow @",
+    "like": r"\b(?:metti|lascia(?:mi|te)?) (?:un )?like\b|\blike e segui\b|\blike (?:and|&) (?:follow|subscribe)\b"
+            r"|\bsmash (?:that|the) like\b",
     "commenta": r"\bcommenta\b|\bscrivi(?:mi|melo|lo|celo)?\b[^.!?\n]{0,30}\bnei commenti\b|\bscrivi(?:mi)? qui sotto\b"
                 r"|\bcomment (?:below|down below)\b|\bdrop (?:a|your) comment\b|\bin the comments\b",
     "salva": r"\bsalva(?:lo|la|telo|tela)\b|\bsalva (?:questo|questa|il post|il reel|il video)\b"
@@ -80,10 +87,11 @@ class CopyResult:
         return not self.reasons
 
 
+@lru_cache(maxsize=1)
 def read_phrases():
-    """The AI phrases of assets/copy/frasi_ai.txt, one per line, comments left out."""
+    """The AI phrases of assets/copy/frasi_ai.txt, one per line, comments left out (read once)."""
     lines = AI_PHRASES.read_text(encoding="utf-8").splitlines()
-    return [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
+    return tuple(ln.strip() for ln in lines if ln.strip() and not ln.startswith("#"))
 
 
 def _plain(text):
@@ -122,17 +130,23 @@ def _amount(text):
 
 
 def _promises(plain):
-    """The money promises in a text: an amount a month that is not a price, an amount a month with a word of
-    earning, a guarantee of results, passive or easy money."""
+    """The money promises of a text, sentence by sentence. In a game (GTA, roleplay) money is part of the story.
+    - an amount of money a period with a verb of earning or making ("guadagni 3.000€ al mese", "fai 5k al mese");
+    - an amount of money a period, from BIG_MONEY up, with no word of price or saving ("3.000€ mensili");
+    - a bare number a period from BIG_MONEY up with a verb of earning or making ("faccio 3000 al mese");
+    - a guarantee next to money or results, or with an amount a period ("risultati garantiti", "10k garantiti");
+    - passive or easy money, getting rich, no effort."""
     hits = []
     for sentence in re.split(r"[.!?]+(?=\s|$)|\n+", plain):      # not inside 3.000 or 2,5
-        money = MONEY_PERIOD.search(sentence)
-        priced = PRICE.search(sentence)
-        if money and not priced and _amount(money.group("amount")) >= BIG_MONEY:
+        if GAME.search(sentence):
+            continue
+        money, bare = MONEY_PERIOD.search(sentence), BARE_PERIOD.search(sentence)
+        earning = EARN.search(sentence) or MAKE.search(sentence)
+        if money and (earning or (not PRICE.search(sentence) and _amount(money.group("amount")) >= BIG_MONEY)):
             hits.append(money.group(0))
-        elif EARN.search(sentence) and not priced and NUMBER_PERIOD.search(sentence):
-            hits.append(NUMBER_PERIOD.search(sentence).group(0))
-        if GUARANTEE.search(sentence) and RESULTS.search(sentence):
+        elif bare and earning and _amount(bare.group("amount")) >= BIG_MONEY:
+            hits.append(bare.group(0))
+        if GUARANTEED.search(sentence) or (GUARANTEE.search(sentence) and money):
             hits.append(GUARANTEE.search(sentence).group(0))
     hits += [m.group(0) for pattern in PROMISES for m in [pattern.search(plain)] if m]
     return list(dict.fromkeys(h.strip() for h in hits))
@@ -146,7 +160,7 @@ def _rules(text, first_line=False, max_cta=1):
         hit = pattern.search(plain)
         if hit:
             reasons.append(f"contrasto da AI: «{hit.group(0).strip()}»: di' la cosa e basta")
-    dashes = text.count("—")
+    dashes = text.count("—") + text.count(" – ")          # a spaced en dash is a dash; 45–70 is a range
     if dashes > MAX_DASHES:
         reasons.append(f"trattini lunghi: {dashes} (al massimo {MAX_DASHES}): in italiano usa virgole e punti")
     emoji = _emoji(text)
@@ -219,9 +233,9 @@ def _number(raw):
 
 def facts(text):
     """The numbers of a text that state a fact, in order: with a unit (7 ore, 40%, 3.000€) or from FACT_NUMBER up.
-    Times (17:30) and small counts (3 errori, 1 to 1) are left out."""
+    Times (17:30), dates (28/11) and small counts (3 errori, 1 to 1) are left out."""
     out = []
-    for m in re.finditer(rf"(?<![\w:.,])(\d+(?:[.,]\d+)*)(:\d+)?(\s*{UNITS})?", text, re.I):
+    for m in re.finditer(rf"(?<![\w:.,/])(\d+(?:[.,]\d+)*)((?:[:/]\d+)+)?(\s*{UNITS})?", text, re.I):
         raw, clock, unit = m.groups()
         if clock:
             continue
