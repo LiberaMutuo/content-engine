@@ -109,7 +109,7 @@ def remake_command(args):
     for note in r.notices:
         print(f"attenzione: {note}")
     if r.stage == "taglio":
-        print(f"taglio pronto: {r.taglio} (girato {r.girato_secs:.1f} s → {r.kept_secs:.1f} s)")
+        print(f"taglio pronto: {r.cut_sheet} (girato {r.footage_secs:.1f} s → {r.kept_secs:.1f} s)")
         print(f"ricetta proposta: {r.recipe}")
         print(f"ora leggi TAGLIO.md, correggi la ricetta (hook, segmenti) e scrivi work/{r.remake_id}/scelta.json "
               "come dice CLAUDE.md (remake di un girato), poi rilancia lo stesso comando")

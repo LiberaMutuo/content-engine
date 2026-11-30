@@ -167,8 +167,8 @@ def test_verbatim_words_keep_the_restart_and_never_fall_into_the_silence(tmp_pat
                       ("speech_it.opus", 1.1, None), 1.0)
     result = tr.transcribe_verbatim(src, language="it")
     assert result["language"] == "it"
-    text = " ".join(w[2] for w in result["words"]).lower()
-    assert text.count("ciao") == 2 and text.count("oggi") == 2 and "minuto" in text
+    text = " ".join(w[2] for w in result["words"]).lower()     # the robot voice: "oggi" is sometimes "ogni"
+    assert text.count("ciao") == 2 and text.count("mostro") == 2 and "minuto" in text
     for a, b, word in result["words"]:
         for s, e in ((2.5, 4.1), (5.0, 6.5)):                   # the silences, with the VAD's little padding
             assert b <= s + 0.2 or a >= e - 0.2, (word, a, b)

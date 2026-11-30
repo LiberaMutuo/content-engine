@@ -90,6 +90,45 @@ def test_sentences_that_only_start_alike_both_stay():
     assert reasons(cut) == []
 
 
+@pytest.mark.parametrize("text", [
+    "Ho fatto la pizza, ho fatto la pasta, ho fatto il dolce.",
+    "Non serve un editor, non serve un software, non serve esperienza.",
+    "Il problema non è il prezzo. Il problema è il prezzo sbagliato.",
+    "Il cliente ha sempre ragione, ma il cliente ha sempre torto quando non paga.",
+    "e poi ho fatto la pizza e poi ho fatto la pasta",
+    "Questo lavoro è possibile. Questo lavoro è impossibile senza un metodo.",
+])
+def test_lists_and_contrasts_are_not_restarts(text):
+    words = talk(text)
+    cut = cut_words(words, end_of(words))
+    assert cut.kept_text == text and reasons(cut) == []
+
+
+def test_two_complete_sentences_that_start_alike_are_pointed_out():
+    words = talk("Il problema non è il prezzo. Il problema è il prezzo sbagliato.")
+    assert any("cominciano uguali" in n and "Il problema non è il prezzo." in n
+               for n in cut_words(words, end_of(words)).notes)
+
+
+def test_a_word_misheard_in_one_take_does_not_hide_the_restart():
+    words = talk("Ciao a tutti! Oggi vi mostro come... [1.6] Ciao a tutti! Ogni vi mostro come si fa.")
+    assert cut_words(words, end_of(words)).kept_text == "Ciao a tutti! Ogni vi mostro come si fa."
+
+
+def test_a_word_cut_in_half_is_a_restart():
+    words = talk("Oggi vi mostro come si mon oggi vi mostro come si monta una clip.")
+    assert cut_words(words, end_of(words)).kept_text == "oggi vi mostro come si monta una clip."
+
+
+def test_when_the_last_take_breaks_off_the_complete_one_stays():
+    words = talk("Oggi vi mostro come si fa. [1.0] Oggi vi mostro come si fa con... [1.0] Allora, partiamo.")
+    cut = cut_words(words, end_of(words))
+    assert cut.kept_text == "Oggi vi mostro come si fa. Allora, partiamo."
+    assert reasons(cut) == [("ripresa lasciata a metà", "Oggi vi mostro come si fa con...")]
+    words = talk("Oggi vi mostro come si monta una clip. [1.0] Oggi vi mostro come si")
+    assert cut_words(words, end_of(words)).kept_text == "Oggi vi mostro come si monta una clip."
+
+
 def test_a_repeat_far_away_is_not_a_restart():
     words = talk(f"Ciao a tutti, oggi si parte. [{MAX_GAP + 5}] Ciao a tutti, oggi si parte.")
     cut = cut_words(words, end_of(words))

@@ -16,8 +16,8 @@ from content_engine.cut import PAUSE, cut_words, markdown
 from content_engine.delivery import Outcome, deliver, read_choice, source_span
 from content_engine.errors import ChoiceError, EngineError, RecipeError
 from content_engine.footage import default_id, footage_files, identity, make_copy
-from content_engine.gate import gate
-from content_engine.ids import is_valid_id
+from content_engine.gate import durations, gate
+from content_engine.ids import MAX_ID, is_valid_id
 from content_engine.profiles import find_profile
 from content_engine.recipe import RIGHTS, load_recipe, rights_problem
 from content_engine.sources import DEFAULT_MARGIN, FileSource, open_source
@@ -53,9 +53,9 @@ class RemakeResult:
     remake_id: str
     shortlist: Path | None = None
     candidates: int = 0
-    taglio: Path | None = None      # TAGLIO.md of a girato
+    cut_sheet: Path | None = None   # TAGLIO.md of a girato
     recipe: Path | None = None      # its proposed Ricetta
-    girato_secs: float = 0.0
+    footage_secs: float = 0.0
     kept_secs: float = 0.0
     folder: Path | None = None      # the Consegna
     delivered: list = field(default_factory=list)       # Delivered
@@ -81,9 +81,9 @@ def _listing(path):
     return data
 
 
-def _stamp(path):
-    """work/<id ricetta>/remake.json: what the Clip was made from and its render notices. A broken one is just
-    made again."""
+def _json_dict(path):
+    """A JSON object written by remake (remake.json of a Clip, girato.json, trascrizione.json), or {} when it is
+    missing or broken: then it is just made again."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -132,7 +132,7 @@ def make_clip(chosen, job, seen, rerender, version):
     rid = str(data.get("id") or path.stem)
     out = Outcome(recipe_id=rid, chosen=chosen, hook=str(data.get("hook", "")).replace("\n", " ").replace("*", ""))
     stamp_path = Path("work") / rid / "remake.json"
-    stamp = _stamp(stamp_path) if is_valid_id(rid) else {}
+    stamp = _json_dict(stamp_path) if is_valid_id(rid) else {}
     if chosen.rejected:
         out.stage, out.reason = "a vista", chosen.rejected
         sheet = Path("out") / rid / f"{rid}.review.png"
@@ -182,8 +182,9 @@ def make_clip(chosen, job, seen, rerender, version):
 
 
 def open_job(ref, rights, profile, remake_id, language, margin, footage=False, fillers=False):
-    """The job of a remake, checked before any work: rights, Profilo, language, Fonte, id, and that work/<id>/
-    belongs to this Fonte. `ref` is one Fonte, or for a girato (`footage`) a list of files and folders."""
+    """The job of a remake: rights, Profilo, language, Fonte, id, and that work/<id>/ belongs to this Fonte, all
+    checked before any work. `ref` is one Fonte, or for a girato (`footage`) a list of files and folders: then the
+    job also makes the girato's working copy, when it is missing."""
     if rights not in RIGHTS:
         raise RecipeError(rights_problem(rights))
     refs = [ref] if isinstance(ref, str) else list(ref)
@@ -229,7 +230,7 @@ def _footage_job(refs, rights, prof, remake_id, language, margin, cwd):
     if (work / "shortlist.json").exists():
         raise RecipeError(f"work/{rid} è il lavoro di un video lungo, non di un girato: usa un altro --id")
     stamp_path, same = work / "girato.json", identity(files)
-    known = _stamp(stamp_path) or None
+    known = _json_dict(stamp_path) or None
     if known is not None and (known.get("files") != same or known.get("rights") != rights):
         names = ", ".join(str(f[0]) for f in known.get("files") or [])
         raise RecipeError(f"work/{rid} è il lavoro di un altro girato ({names}, diritti {known.get('rights')}): "
@@ -253,16 +254,19 @@ def _same_fonte(stored, source):
                                                            or there.stat().st_size == here.stat().st_size)
 
 
+PROPOSED = "_01_reel"            # the name of the proposed Ricetta of a girato: <id>_01_reel.json
+
+
 def _first_cut(job, fillers):
     """Stage one of a girato: its word-by-word Trascrizione (made once), the Taglio, TAGLIO.md, taglio.json and
     the proposed Ricetta (never over one already there: Claude may have corrected it)."""
     from content_engine.media import streams
-    from content_engine.transcript import language_notice, print_progress, transcribe_verbatim
+    from content_engine.transcript import VERBATIM, language_notice, print_progress, transcribe_verbatim
     copy, notices, reused = job.source.path, list(job.notices), None
     stat = copy.stat()
     key = {"size": stat.st_size, "mtime": stat.st_mtime_ns, "language": job.language}
     path = job.work / "trascrizione.json"
-    data = _stamp(path)
+    data = _json_dict(path)
     if data.get("key") == key and isinstance(data.get("words"), list):
         reused = "trascrizione già pronta: riuso quella"
     else:
@@ -270,21 +274,24 @@ def _first_cut(job, fillers):
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     if note := language_notice(data, job.language):
         notices.append(note)
+    if data.get("language") not in VERBATIM:
+        notices.append(f"per la lingua {data.get('language')} la trascrizione non ha il suggerimento delle esitazioni: "
+                       "una frase ridetta può essere scritta una volta sola. Guarda bene le ripartenze in TAGLIO.md")
     duration = streams(copy).usable
     cut = cut_words(data["words"], duration, fillers=fillers, unheard=data.get("unheard", []))
-    recipe = job.work / f"{job.remake_id[:72]}_01_reel.json"
+    recipe = job.work / f"{job.remake_id[:MAX_ID - len(PROPOSED)]}{PROPOSED}.json"
     if recipe.exists():
         notices.append(f"la ricetta {recipe.name} c'è già (forse corretta da te): non la tocco; il Taglio nuovo è "
                        "in TAGLIO.md")
     else:
         recipe.write_text(json.dumps({"id": recipe.stem, "segments": cut.segments, "hook": "", "layout": "auto",
                                       "transcript": path.name}, ensure_ascii=False, indent=1), encoding="utf-8")
-    low, high = job.profile.min_secs, job.profile.max_secs
-    if high and cut.kept_secs > high:
-        notices.append(f"il taglio dura {cut.kept_secs:.0f} s, oltre i {high:g} s del Profilo: dividilo in più "
-                       "ricette o accorcialo")
-    if low and cut.kept_secs < low:
-        notices.append(f"il taglio dura {cut.kept_secs:.1f} s, sotto i {low:g} s del Profilo")
+    low, high = durations({"durations": [job.profile.min_secs, job.profile.max_secs], "layout": "auto"})
+    if cut.kept_secs > high:
+        notices.append(f"il taglio dura {cut.kept_secs:.0f} s, oltre i {high:g} s che il Cancello accetta: dividilo "
+                       "in più ricette o accorcialo")
+    if cut.kept_secs < low:
+        notices.append(f"il taglio dura {cut.kept_secs:.1f} s, sotto i {low:g} s che il Cancello accetta")
     (job.work / "taglio.json").write_text(json.dumps({
         "girato": [p.name for p in job.footage], "copy": str(copy), "language": data.get("language"),
         "fillers": fillers, "pause": PAUSE, "duration": round(duration, 3), "kept_secs": round(cut.kept_secs, 3),
@@ -296,8 +303,8 @@ def _first_cut(job, fillers):
                                     "copy": f"work/{job.remake_id}/{copy.name}", "language": data.get("language"),
                                     "fillers": fillers, "recipe": recipe.name, "notices": notices}),
                      encoding="utf-8")
-    return RemakeResult(stage="taglio", remake_id=job.remake_id, taglio=sheet.resolve(), recipe=recipe.resolve(),
-                        girato_secs=duration, kept_secs=cut.kept_secs,
+    return RemakeResult(stage="taglio", remake_id=job.remake_id, cut_sheet=sheet.resolve(), recipe=recipe.resolve(),
+                        footage_secs=duration, kept_secs=cut.kept_secs,
                         notices=([reused] if reused else []) + notices)
 
 

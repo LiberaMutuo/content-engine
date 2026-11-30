@@ -19,6 +19,16 @@ LOCK_WORDS = 15                 # the language is fixed by the first piece with 
 BORDER = 1.0                    # each piece keeps words starting up to this far past its borders; doubles are dropped
 UNSURE_LANGUAGE = 0.6
 CACHE_DIR = Path("work") / "transcripts"
+SAMPLE_RATE = 16000
+# The start of a talk as people say it. Given as the prompt, it makes Whisper write what is said, hesitations and
+# restarts too, instead of the cleaned-up text it was trained on (which drops a phrase said twice).
+VERBATIM = {
+    "it": "Ehm, allora, oggi vi... oggi vi mostro, cioè, vi mostro come, ehm, come si fa.",
+    "en": "Um, so, today I... today I'll show you, I mean, show you how, uh, how it's done.",
+}
+STRETCH_SILENCE_MS = 500        # a silence this long ends a stretch of speech
+STRETCH_PAD_MS = 150            # what the VAD keeps around a stretch
+STRETCH_MAX = 25                # seconds: a longer stretch is split
 
 
 def explicit_model():
@@ -36,7 +46,7 @@ def _load_audio(path, start=0.0, length=None):
     cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{max(0.0, start):.3f}"]
     if length:
         cmd += ["-t", f"{length:.3f}"]
-    cmd += ["-i", str(path), "-vn", "-f", "f32le", "-ac", "1", "-ar", "16000", "-"]
+    cmd += ["-i", str(path), "-vn", "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"]
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
         raise RenderError(f"non riesco a leggere l'audio di {Path(path).name} per trascriverlo")
@@ -58,14 +68,18 @@ def _audio_seconds(path):
     return s.audio
 
 
+def _whisper(model):
+    from faster_whisper import WhisperModel
+    return WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+
+
 def _transcribe_spans(spans, language, model, progress=None):
     """Transcribe each span `(media, offset, keep_from, keep_to)`: the file `media` holds the Sorgente from the
     time `offset`; keep_from/keep_to are Sorgente times. Each span is heard with OVERLAP seconds around it and
     keeps the words that start inside it (plus a small border, doubles dropped). The language is fixed by the
     first span with LOCK_WORDS words detected with confidence (a silent intro or music does not decide it);
     `language` forces it from the start."""
-    from faster_whisper import WhisperModel
-    whisper = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+    whisper = _whisper(model)
     words, locked, locked_p, fallback = [], language, None, (-1, None, 0.0)
     for media, offset, keep_from, keep_to in spans:
         heard_from = max(offset, keep_from - OVERLAP)
@@ -93,29 +107,16 @@ def _transcribe_spans(spans, language, model, progress=None):
             "words": words}
 
 
-SAMPLE_RATE = 16000
-# The start of a talk as people say it. Given as the prompt, it makes Whisper write what is said, hesitations and
-# restarts too, instead of the cleaned-up text it was trained on (which drops a phrase said twice).
-VERBATIM = {
-    "it": "Ehm, allora, oggi vi... oggi vi mostro, cioè, vi mostro come, ehm, come si fa.",
-    "en": "Um, so, today I... today I'll show you, I mean, show you how, uh, how it's done.",
-}
-STRETCH_SILENCE_MS = 500        # a silence this long ends a stretch of speech
-STRETCH_PAD_MS = 150            # what the VAD keeps around a stretch
-STRETCH_MAX = 25                # seconds: a longer stretch is split
-
-
 def transcribe_verbatim(media, language=None, progress=None):
     """The Trascrizione of a girato, word by word as said (docs/adr/0009). Each stretch of speech the VAD finds
     is heard on its own: a phrase said twice is written twice, and no word falls into the silence around it.
     Stretches with sound but no words come back as `unheard` [[start, end]], so the Taglio never drops them
     without saying so."""
-    from faster_whisper import WhisperModel
     from faster_whisper.vad import VadOptions, get_speech_timestamps
     audio = _load_audio(media)
     total = len(audio) / SAMPLE_RATE
     model = model_for(total)
-    whisper = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 2)
+    whisper = _whisper(model)
     probability = 1.0
     if language is None:
         language, probability, _ = whisper.detect_language(audio, vad_filter=True)

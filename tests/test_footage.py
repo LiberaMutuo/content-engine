@@ -37,6 +37,12 @@ def test_a_file_of_another_shape_goes_into_the_frame_with_bars_and_it_is_said(tm
     assert any("b.mp4" in n and "1920×1080" in n for n in notices)
 
 
+def test_takes_of_the_same_odd_size_are_not_another_shape(tmp_path):
+    a = make_video(tmp_path / "a.mp4", secs=0.5, size=(1170, 2532), text="")       # an iPhone screen recording
+    b = make_video(tmp_path / "b.mp4", secs=0.5, size=(1170, 2532), text="")
+    assert make_copy([a, b], tmp_path / "girato.mp4") == []
+
+
 def test_hdr_from_the_phone_is_brought_to_sdr(tmp_path):
     hdr = tmp_path / "hdr.mov"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=1",

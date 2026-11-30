@@ -1,6 +1,8 @@
 """The Taglio of a girato (docs/adr/0009): from its word-by-word Trascrizione, what of Bogdan's takes is kept.
 - pauses longer than PAUSE go, with a little air left around the words;
-- ripartenze: a stretch said again from its start, within MAX_GAP seconds, goes; the last version stays;
+- ripartenze: a stretch said again from its start, within MAX_GAP seconds, goes; the last version stays. The
+  restart says the whole attempt again, or the attempt ends broken off ("...", a word cut in half): two complete
+  phrases that only start alike (a list, a contrast) are not a restart, and are pointed out when they are sentences;
 - a retake left halfway ("...") after a complete version of the same sentence goes;
 - fillers (ehm, uhm...) go only when asked.
 What is doubtful (a word that lasts too long, a sentence broken off and kept) is pointed out for Claude, who
@@ -17,7 +19,9 @@ PAD_BEFORE = 0.08       # air kept before the first word of a segment
 PAD_AFTER = 0.15        # and after its last word
 MIN_MATCH = 3           # words a restart says again, at least
 ANCHOR = 2              # its first words, exactly
-MAX_TAIL = 2            # words of the attempt the restart may leave out (where Bogdan stumbled)
+MAX_TAIL = 2            # words of a broken-off attempt the restart may leave out (where Bogdan stumbled)
+NEAR = 0.75             # a word heard a little differently in the two takes ("oggi", "ogni") is the same word
+NEAR_LETTERS = 4        # if both have at least these letters
 MAX_ATTEMPT = 30        # words of an attempt, at most
 MAX_GAP = 30.0          # seconds between an attempt and its restart, at most
 LONG_WORD = 1.2         # a word longer than this may hide speech the Trascrizione did not write
@@ -75,39 +79,24 @@ def _final(text):
     return text.endswith(FINAL) and not _stumbles(text)
 
 
-def _alike(attempt, restart):
-    """The positions of the words of `attempt` that `restart` says again at its start (normalized words), or
-    None when it does not say the attempt again."""
-    if len(attempt) < MIN_MATCH or attempt[:ANCHOR] != restart[:ANCHOR]:
-        return None
-    blocks = difflib.SequenceMatcher(None, attempt, restart[:len(attempt) + MAX_TAIL],
-                                     autojunk=False).get_matching_blocks()
-    matched = {b.a + k for b in blocks for k in range(b.size)}
-    if len(matched) < MIN_MATCH or len(attempt) - len(matched) > MAX_TAIL:
-        return None
-    return matched
+def _same(a, b):
+    """Two normalized words that are the same, or nearly (one take misheard): never a short word."""
+    return a == b or (min(len(a), len(b)) >= NEAR_LETTERS and difflib.SequenceMatcher(None, a, b).ratio() >= NEAR)
 
 
-def _restart(words, seq, content):
-    """The first ripartenza among the words `content` (indices of `words`; `seq` are their normalized texts):
-    (x, y) when content[x:y] is an attempt that content[y:] says again, or None. A sentence of the attempt that
-    ends with a word the restart does not say again is a complete sentence that went elsewhere: no restart."""
-    for x in range(len(seq) - MIN_MATCH):
-        for y in range(x + MIN_MATCH, min(len(seq), x + MAX_ATTEMPT + 1)):
-            if seq[y:y + ANCHOR] != seq[x:x + ANCHOR]:
-                continue
-            if any(words[content[k + 1]][0] - words[content[k]][1] > MAX_GAP for k in range(x, y)):
-                break
-            matched = _alike(seq[x:y], seq[y:])
-            if matched is None:
-                continue
-            if all(k in matched or not _final(words[content[x + k]][2]) for k in range(y - x)):
-                return x, y
-    return None
+def _prefix(attempt, restart):
+    """How many words of `attempt` `restart` says again from its start, and how many of them only nearly."""
+    said = near = 0
+    for a, b in zip(attempt, restart):
+        if not _same(a, b):
+            break
+        said, near = said + 1, near + (a != b)
+    return said, near
 
 
 def _sentences(words, content):
-    """The words `content` in sentences: up to a final or broken-off word, or a long pause."""
+    """The words `content` in sentences, up to a final or broken-off word or a long pause: [(indices, broken)].
+    Broken: it ends with "..." or "-", or it is the last and has no final punctuation."""
     out, cur = [], []
     for i in content:
         if cur and words[i][0] - words[cur[-1]][1] > SENTENCE_PAUSE:
@@ -117,24 +106,81 @@ def _sentences(words, content):
         if _final(words[i][2]) or _stumbles(words[i][2]):
             out.append(cur)
             cur = []
-    return out + [cur] if cur else out
+    out = out + [cur] if cur else out
+    return [(s, _stumbles(words[s[-1]][2]) or (k == len(out) - 1 and not _final(words[s[-1]][2])))
+            for k, s in enumerate(out)]
+
+
+def _broken_from(words, content, y):
+    """Whether the sentence that starts at content[y] breaks off."""
+    return _sentences(words, content[y:])[0][1]
+
+
+def _restart(words, seq, content):
+    """The first ripartenza among the words `content` (indices of `words`; `seq` are their normalized texts):
+    (x, y) when content[x:y] is an attempt that content[y:] says again, or None.
+    The restart says again the whole attempt, or all of it but a tail of at most MAX_TAIL words when the attempt
+    breaks off ("...", or its last word cut in half); a word of the attempt that ends a sentence is said again
+    exactly (otherwise it is a complete sentence that went elsewhere); and the restart does not break off itself
+    (then the complete version is the attempt, see _halfway)."""
+    for x in range(len(seq) - MIN_MATCH):
+        for y in range(x + MIN_MATCH, min(len(seq), x + MAX_ATTEMPT + 1)):
+            if seq[y:y + ANCHOR] != seq[x:x + ANCHOR]:
+                continue
+            if any(words[content[k + 1]][0] - words[content[k]][1] > MAX_GAP for k in range(x, y)):
+                break
+            said, near = _prefix(seq[x:y], seq[y:])
+            tail = y - x - said
+            if said < MIN_MATCH or near + tail > MAX_TAIL:
+                continue
+            last = words[content[y - 1]][2]
+            cut_short, whole = seq[x + said], seq[y + said] if y + said < len(seq) else ""
+            halved = tail == 1 and len(cut_short) >= 2 and whole.startswith(cut_short) and whole != cut_short
+            if tail and not (_stumbles(last) or halved):
+                continue
+            if any(_final(words[content[x + k]][2]) and (k >= said or seq[x + k] != seq[y + k]) for k in range(y - x)):
+                continue
+            if _broken_from(words, content, y):
+                continue
+            return x, y
+    return None
 
 
 def _halfway(words, norms, content):
-    """Sentences left halfway that say again the start of an earlier complete one: [(first, last)] indices."""
+    """Sentences broken off that say again the start of a complete one said just before: [(first, last)]."""
     sentences, out = _sentences(words, content), []
-    for k, s in enumerate(sentences):
-        if not _stumbles(words[s[-1]][2]):
+    for k, (s, broken) in enumerate(sentences):
+        if not broken:
             continue
-        for e in reversed(sentences[:k]):
+        for e, e_broken in reversed(sentences[:k]):
             if words[s[0]][0] - words[e[-1]][1] > MAX_GAP:
                 break
-            if _stumbles(words[e[-1]][2]) or len(e) <= len(s):
+            if e_broken:
                 continue
-            if _alike([norms[i] for i in s], [norms[i] for i in e]) is not None:
+            said, near = _prefix([norms[i] for i in s], [norms[i] for i in e])
+            if said >= MIN_MATCH and near + len(s) - said <= MAX_TAIL:
                 out.append((s[0], s[-1]))
                 break
     return out
+
+
+def _alike_sentences(words, norms, content):
+    """Notes on complete sentences, one after the other, that start alike and differ by a word or two: the same
+    sentence said again with a correction, or a contrast. The Taglio keeps both: Claude decides."""
+    notes, sentences = [], _sentences(words, content)
+    for (e, e_broken), (f, f_broken) in zip(sentences, sentences[1:]):
+        a, b = [norms[i] for i in e], [norms[i] for i in f]
+        if e_broken or f_broken or len(a) < MIN_MATCH or a[:ANCHOR] != b[:ANCHOR]:
+            continue
+        blocks = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+        if len(a) - sum(m.size for m in blocks) <= MAX_TAIL:
+            notes.append(f"{words[e[0]][0]:.2f} s: «{_text(words, e)}» e poi «{_text(words, f)}» cominciano uguali: "
+                         "se è la stessa frase ridetta, togli la prima dai segmenti")
+    return notes
+
+
+def _text(words, indices):
+    return " ".join(words[i][2] for i in indices)
 
 
 def _segments(words, reason, pause, duration):
@@ -198,9 +244,9 @@ def _notes(words, keep, content, unheard):
                          "trascrizione non ha scritto (una ripartenza?): ascoltalo")
         elif w[1] - w[0] < 0.01:
             notes.append(f"{w[0]:.2f} s: «{w[2]}» non ha durata: forse la trascrizione l'ha inventata")
-    for s in _sentences(words, [i for i in content if keep[i]]):
+    for s, _ in _sentences(words, [i for i in content if keep[i]]):
         if _stumbles(words[s[-1]][2]):
-            notes.append(f"{words[s[0]][0]:.2f} s: «{' '.join(words[i][2] for i in s)}» è interrotta e resta nel "
+            notes.append(f"{words[s[0]][0]:.2f} s: «{_text(words, s)}» è interrotta e resta nel "
                          "taglio: guardala")
     return notes
 
@@ -235,8 +281,9 @@ def cut_words(words, duration, fillers=False, pause=PAUSE, unheard=()):
     keep = [r is None for r in reason]
     segments = _segments(words, reason, pause, duration)
     unheard = [[float(a), float(b)] for a, b in unheard]
+    kept = [i for i in content if keep[i]]
     return Cut(words, keep, segments, _parts(words, reason, group, segments, unheard, duration),
-               _notes(words, keep, content, unheard), duration)
+               _notes(words, keep, content, unheard) + _alike_sentences(words, norms, kept), duration)
 
 
 def markdown(cut, meta):

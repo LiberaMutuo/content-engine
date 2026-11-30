@@ -86,13 +86,14 @@ def make_copy(files, out):
     """Write the working copy of the girato `files` to `out`; its notices for Bogdan."""
     out = Path(out)
     transfers = [_probe(p) for p in files]
-    w, h = working_size(*frame_size(files[0]))
+    shown = [frame_size(p) for p in files]
+    first = shown[0]
+    w, h = working_size(*first)
     cmd, chains, notices = ["ffmpeg", "-y", "-loglevel", "error"], [], []
     for k, (path, transfer) in enumerate(zip(files, transfers)):
         cmd += ["-i", str(path)]
-        shown = frame_size(path)
-        if k and shown[0] * h != shown[1] * w:
-            notices.append(f"{path.name} è {shown[0]}×{shown[1]}, un'altra forma rispetto a {files[0].name}: "
+        if shown[k][0] * first[1] != shown[k][1] * first[0]:
+            notices.append(f"{path.name} è {shown[k][0]}×{shown[k][1]}, un'altra forma rispetto a {files[0].name}: "
                            "l'ho messo nel quadro con le bande nere")
         sdr = ""
         if transfer in HDR:
