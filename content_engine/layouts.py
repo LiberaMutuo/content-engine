@@ -46,6 +46,11 @@ def places(recipe):
     elif r.layout == "letter":
         p = Places(hook_y=380, cap_y=r.letter_y + r.letter_h - 170, cue_y=r.letter_y + r.letter_h // 2, note_y=1180,
                    logo_y=r.letter_y - 160, ad_y=170, panel=(0, r.letter_y, W, r.letter_y + r.letter_h))
+    elif r.layout == "screen":   # the hook above the screen, the subtitles under it, off the screen's text
+        bottom = r.letter_y + r.letter_h
+        p = Places(hook_y=330, cap_y=min(bottom + 150, 1800), cue_y=r.letter_y + r.letter_h // 2,
+                   note_y=min(bottom + 330, 1700), logo_y=r.letter_y - 140, ad_y=170,
+                   panel=(0, r.letter_y, W, bottom))
     elif r.layout == "full":     # the Studio drew no box hook here: ours sits at 330, so the AD line moves up
         p = Places(hook_y=330, cap_y=1000, cue_y=760, note_y=1180, logo_y=176, ad_y=170, logo_w=360, logo_right=True)
     else:
@@ -97,6 +102,51 @@ def crop_box(src_w, src_h, aspect, zoom, cx):
     return fit_box(cx * src_w - gw / 2, (src_h - gh) / 2, gw, gh, aspect, src_w, src_h)
 
 
+ZOOM_EASE = 0.5          # seconds of each move of a screen zoom
+SCREEN_PIP = 300         # Bogdan's face in the screen layout: an inset in the panel, in the webcam's corner
+MAX_ZOOM = 4.0           # a zoom box shows at least a quarter of the screen's width
+
+
+def _smooth(t0):
+    """0 before t0, 1 after t0 + ZOOM_EASE, smoothstep between (an ffmpeg expression in t)."""
+    u = f"clip((t-{t0:.3f})/{ZOOM_EASE},0,1)"
+    return f"({u}*{u}*(3-2*{u}))"
+
+
+def zoom_track(zooms, crop, src_w, src_h):
+    """The screen panel's view over time, as ffmpeg expressions in t: (left, top, size), fractions of `crop`
+    (w, h, x, y: the screen at the panel's shape). Each zoom box (fractions of the screen; None: the whole screen)
+    grows to the panel's shape around its centre, stays inside the screen, and is reached in ZOOM_EASE seconds."""
+    cw, ch, cx, cy = crop
+    views = [(0.0, (0.0, 0.0, 1.0))]
+    for z in zooms:
+        if z["box"] is None:
+            views.append((z["at"], (0.0, 0.0, 1.0)))
+            continue
+        x, y, w, h = z["box"]
+        size = min(1.0, max(w * src_w / cw, h * src_h / ch, 1 / MAX_ZOOM))
+        mx, my = (x * src_w + w * src_w / 2 - cx) / cw, (y * src_h + h * src_h / 2 - cy) / ch
+        views.append((z["at"], (min(max(mx - size / 2, 0.0), 1 - size), min(max(my - size / 2, 0.0), 1 - size), size)))
+    exprs = []
+    for k in range(3):
+        terms = [f"{views[0][1][k]:.5f}"]
+        for (_, before), (at, after) in zip(views, views[1:]):
+            if abs(after[k] - before[k]) > 1e-6:
+                terms.append(f"{after[k] - before[k]:+.5f}*{_smooth(at)}")
+        exprs.append("".join(terms))
+    return tuple(exprs)
+
+
+def zoom_crop(ow, oh, z, x="({sw}-{ow})/2", y="({sh}-{oh})/2"):
+    """Scale by `z` (an expression in t) and crop back to ow×oh, centred unless `x`, `y` say otherwise ({sw}, {sh}:
+    the scaled size; {ow}, {oh}: the crop's). crop's iw and ih stay those of the first frame even when scale changes
+    the size frame by frame, so the scaled size is spelled out here, never read from iw/ih."""
+    sizes = {"{sw}": f"(trunc({ow}*({z})/2)*2)", "{sh}": f"(trunc({oh}*({z})/2)*2)", "{ow}": str(ow), "{oh}": str(oh)}
+    for key, value in sizes.items():
+        x, y = x.replace(key, value), y.replace(key, value)
+    return f"scale=w='{sizes['{sw}']}':h='{sizes['{sh}']}':eval=frame,crop={ow}:{oh}:x='{x}':y='{y}'"
+
+
 def between(ranges):
     return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in ranges) or "0"
 
@@ -113,11 +163,10 @@ def panel(src, out, box, ow, oh, zoom=None, shake=None, enhance=None, extra=None
         z = zoom or "1"
         if shake:
             z = f"{z}+0.07*({shake})"
-        s += f",scale=w='trunc({ow}*({z})/2)*2':h='trunc({oh}*({z})/2)*2':eval=frame"
-        if shake:
-            s += f",crop={ow}:{oh}:x='(iw-ow)/2+18*sin(t*83)*({shake})':y='(ih-oh)/2+14*cos(t*71)*({shake})'"
+            s += "," + zoom_crop(ow, oh, z, f"({{sw}}-{{ow}})/2+18*sin(t*83)*({shake})",
+                                 f"({{sh}}-{{oh}})/2+14*cos(t*71)*({shake})")
         else:
-            s += f",crop={ow}:{oh}"
+            s += "," + zoom_crop(ow, oh, z)
     if enhance in ("clean", "clean_face"):
         s += ",cas=0.3,eq=contrast=1.04:saturation=1.08"
     elif enhance == "hq":
@@ -217,6 +266,28 @@ def game_picture(g, recipe, src_w, src_h, face, punches, payoffs):
         if inset:
             p = {"size": 330, "x": 36, "y": top + 24, **r.pip}
             pip("lt", "base", p["size"], p["x"], p["y"])
+    elif r.layout == "screen":
+        top, ph = r.letter_y, r.letter_h
+        inset = face is not None
+        if inset:
+            g.add("[joined]split=2[gs][fs]")
+        cw, ch, cx, cy = crop = crop_box(src_w, src_h, W / ph, 1.0, 0.5)     # the whole screen, at the panel's shape
+        view = f"[{'gs' if inset else 'joined'}]crop={cw}:{ch}:{cx}:{cy},"
+        if r.zooms:
+            left, top_, size = zoom_track(r.zooms, crop, src_w, src_h)
+            view += zoom_crop(W, ph, f"1/({size})", f"min(({left})*{{sw}},{{sw}}-{{ow}})",
+                              f"min(({top_})*{{sh}},{{sh}}-{{oh}})")
+        else:
+            view += f"scale={W}:{ph}:flags=lanczos"
+        g.add(view + ",unsharp=5:5:0.5:5:5:0,setsar=1[gp]")
+        last = "lt" if inset else "base"
+        g.add(f"color=c=0x0a0a0c:s={W}x{H}:r={g.fps}:d={g.duration:.3f}[page];[page][gp]overlay=0:{top}[{last}]")
+        if inset:                   # in the webcam's corner of the screen: it covers the small original
+            size = (r.pip or {}).get("size", SCREEN_PIP)
+            left, low = face[0] + face[2] / 2 < 0.5, face[1] + face[3] / 2 >= 0.5
+            p = {"size": size, "x": 36 if left else W - 36 - size, "y": top + ph - size - 24 if low else top + 24,
+                 **(r.pip or {})}
+            pip("lt", "base", p["size"], p["x"], p["y"])
     else:
         g.add("[joined]split=2[gs][fs]")
         g.add(panel("gs", "gf", crop_box(src_w, src_h, W / H, r.zoom, r.game_cx), W, H, zoom_game, shake,
@@ -237,9 +308,9 @@ def talk_picture(g, recipe, picture, punches, payoffs):
         g.current = "talk"
         return
     z = f"1+{drift}*t/{max(g.duration, 1):.2f}+0.12*({punch_expr or 0})" + (f"+0.07*({shake})" if shake else "")
-    crop = (f"crop={W}:{H}:x='(iw-ow)/2+18*sin(t*83)*({shake})':y='(ih-oh)/2+14*cos(t*71)*({shake})'" if shake
-            else f"crop={W}:{H}")
-    g.add(f"[talk]scale=w='trunc({W}*({z})/2)*2':h='trunc({H}*({z})/2)*2':eval=frame,{crop},setsar=1[base]")
+    moved = zoom_crop(W, H, z, f"({{sw}}-{{ow}})/2+18*sin(t*83)*({shake})",
+                      f"({{sh}}-{{oh}})/2+14*cos(t*71)*({shake})") if shake else zoom_crop(W, H, z)
+    g.add(f"[talk]{moved},setsar=1[base]")
     g.current = "base"
 
 

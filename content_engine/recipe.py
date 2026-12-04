@@ -19,15 +19,18 @@ from content_engine.voice import VOICES
 RIGHTS = ("campagna", "cliente", "proprio")
 TALK_LAYOUTS = ("center", "auto", "stack")
 GAME_LAYOUTS = ("split", "facefirst", "letter", "full")
+SCREEN_LAYOUTS = ("screen",)           # a screen recording in a panel, zooms on the points the Ricetta gives
+PANEL_LAYOUTS = GAME_LAYOUTS + SCREEN_LAYOUTS     # the Cancello watches only their panel
+SCREEN_Y, SCREEN_H = 600, 608          # the screen panel: 1080 wide, 16:9
 GAME_EQ = r"eq=[a-z0-9_.:=-]+"         # the only filter a Ricetta may add to the game panel
-LAYOUTS = TALK_LAYOUTS + GAME_LAYOUTS
+LAYOUTS = TALK_LAYOUTS + GAME_LAYOUTS + SCREEN_LAYOUTS
 HOOK_STYLES = ("box", "card", "kinetic")
 FX = ("punch", "shake", "flash", "drift")
 KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript", "reframe", "layout",
               "hook_style", "hook_upper", "hook_y", "captions", "cap_y", "face", "game_cx", "zoom", "game_eq",
               "enhance", "seam", "letter_y", "letter_h", "pip", "fps", "logo", "beats", "fx", "sfx", "notes", "ask",
               "cta", "cta_secs", "cards", "fixes", "ad", "ad_y", "channel", "voice_focus", "game_bed", "voice",
-              "cover", "profile"}
+              "cover", "zooms", "profile"}
 
 
 @dataclass
@@ -73,6 +76,7 @@ class Recipe:
     game_bed: float = 0.4
     voice: str = "focus"
     cover: dict | None = None       # {"at": second of the Clip, "title", "y"}: the reel's cover (content_engine.cover)
+    zooms: list = field(default_factory=list)   # screen: [{"at": second of the Clip, "box": [x, y, w, h] or None}]
     profile: Profile | None = None
     ignored: list = field(default_factory=list)     # keys the engine does not use (yet)
 
@@ -99,7 +103,8 @@ class Recipe:
 
     @property
     def needs_webcam(self):
-        return self.layout in ("split", "facefirst", "full") or (self.layout == "letter" and self.pip is not None)
+        return self.layout in ("split", "facefirst", "full") or (self.layout in ("letter", "screen")
+                                                                 and self.pip is not None)
 
 
 def rights_problem(rights):
@@ -139,6 +144,19 @@ def _timed(f, key, items, need, check):
             raise RecipeError(f"\"{key}\": elemento non valido: {item!r} (servono {', '.join(need)})")
         out.append(dict(item))
     return out
+
+
+def _zooms(f):
+    def box_ok(b):
+        return b is None or (isinstance(b, list) and len(b) == 4 and all(is_number(x) for x in b) and b[0] >= 0
+                             and b[1] >= 0 and b[2] > 0 and b[3] > 0 and b[0] + b[2] <= 1.001
+                             and b[1] + b[3] <= 1.001)
+
+    def ok(z):
+        return is_number(z["at"]) and z["at"] >= 0 and box_ok(z["box"])
+    zooms = _timed(f, "zooms", f.value("zooms", []), ("at", "box"), ok)
+    return sorted(({"at": float(z["at"]), "box": None if z["box"] is None else [float(x) for x in z["box"]]}
+                   for z in zooms), key=lambda z: z["at"])
 
 
 def _notes(f):
@@ -297,8 +315,13 @@ def load_recipe(path, defaults=None):
         ad = profile.paid
     ad = bool(ad)
     layout = _layout(f)
-    letter_y, letter_h = f.number("letter_y", 650, 0, 1900, integer=True), f.number("letter_h", 940, 200, 1920, integer=True)
-    if layout == "letter" and letter_y + letter_h > 1920:
+    zooms = _zooms(f)
+    if zooms and layout != "screen":
+        unused.append("zooms")                      # only the screen layout zooms
+    panel_y, panel_h = (SCREEN_Y, SCREEN_H) if layout == "screen" else (650, 940)
+    letter_y, letter_h = f.number("letter_y", panel_y, 0, 1900, integer=True), \
+        f.number("letter_h", panel_h, 200, 1920, integer=True)
+    if layout in ("letter", "screen") and letter_y + letter_h > 1920:
         raise RecipeError(f"\"letter_y\" + \"letter_h\" = {letter_y + letter_h}: il pannello del gioco esce dal "
                           "fotogramma (alto 1920)")
     game_eq = f.text("game_eq", None)
@@ -319,5 +342,5 @@ def load_recipe(path, defaults=None):
         cta_secs=f.number("cta_secs", 3.0, 0.5, 6), cards=_cards(f), fixes=_fixes(f), ad=ad,
         ad_y=f.number("ad_y", None, 0, 1900, integer=True), channel=channel,
         voice_focus=f.flag("voice_focus", True), game_bed=f.number("game_bed", 0.4, 0, 1), voice=voice,
-        cover=_cover(f, duration), profile=profile,
+        cover=_cover(f, duration), zooms=zooms if layout == "screen" else [], profile=profile,
         ignored=sorted(set(data) - KNOWN_KEYS) + unused)

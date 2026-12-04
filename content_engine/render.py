@@ -17,7 +17,7 @@ from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
 from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, fonts_dir, game_picture,
                                     places, talk_picture)
 from content_engine.overlays import parse_words
-from content_engine.recipe import GAME_LAYOUTS
+from content_engine.recipe import PANEL_LAYOUTS
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
 from content_engine.sources import DEFAULT_MARGIN, NOT_MEASURED, open_source
 from content_engine.transcript import (LONG_SOURCE, SHORT_MODEL, UNSURE_LANGUAGE, cached_transcript, explicit_model,
@@ -350,10 +350,10 @@ def render(recipe, margin=DEFAULT_MARGIN):
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     work_dir = work_dir.resolve()
-    game = recipe.layout in GAME_LAYOUTS
+    game = recipe.layout in PANEL_LAYOUTS          # a game or a screen in a panel, maybe a webcam
     fps = recipe.fps or (60 if game and _source_fps(inputs[0][0]) >= 50 else 30)
     if not game and fps != FPS:
-        notices.append("fps 60 vale solo per i layout di gioco: la clip esce a 30")
+        notices.append("fps 60 vale solo per i layout di gioco e dello schermo: la clip esce a 30")
         fps = FPS
     place = places(recipe)
     duration = timeline.duration
