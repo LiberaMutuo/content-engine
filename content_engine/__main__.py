@@ -92,7 +92,7 @@ def profile_command(args):
           f"{hexa(*p.brand.box)} · font: {p.brand.font}")
     print(f"  logo: {p.logo['file'] if p.logo else '-'} · canale: {handle or '-'}")
     print(f"  cta: {cta} · hashtag: {' '.join(p.hashtags) or '-'} · durata: {durations}")
-    print(f"  orari: {' · '.join(p.slots)}")
+    print(f"  orari: {' · '.join(p.slots)} · voce: {'pulita' if p.voice == 'clean' else 'in primo piano'}")
     return 0
 
 

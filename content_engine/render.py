@@ -373,7 +373,7 @@ def render(recipe, margin=DEFAULT_MARGIN):
     clip = (out_dir / f"{recipe.id}.mp4").resolve()
     try:
         audio.mix(inputs, timeline, mix, sounds, recipe.cards, recipe.voice_focus, recipe.game_bed,
-                  has_audio=has_audio)
+                  has_audio=has_audio, voice=recipe.voice)
         _run(_master_command(inputs, timeline, g, mix, master), "montare la clip", cwd=out_dir)
         if level(master, clip) is None and has_audio:
             notices.append("l'audio del sorgente è muto: la clip esce senza suono")

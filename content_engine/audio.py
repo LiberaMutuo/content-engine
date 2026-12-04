@@ -4,7 +4,9 @@ render.level() brings it to -14 LUFS. Adapted from wastedclips-studio (studio.py
 import subprocess
 from pathlib import Path
 
-from content_engine import sfx
+import numpy as np
+
+from content_engine import sfx, voice as voice_chain
 from content_engine.errors import RenderError
 
 SPEECH_MODEL = Path(__file__).resolve().parents[1] / "assets" / "models" / "speech.rnnn"
@@ -18,20 +20,68 @@ VOICE = ("highpass=f=90,arnndn=m='{model}':mix=0.75,equalizer=f=3000:t=q:w=1.2:g
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 
 
-def mix(inputs, timeline, out, sounds=(), cards=(), voice_focus=True, game_bed=0.4, has_audio=True):
+def _join(inputs, timeline):
+    """ffmpeg inputs and filter parts that join the Segmenti (sped up where asked) into [joined]."""
+    cmd, parts = [], []
+    for (part, offset, a, b), piece in zip(inputs, timeline.pieces):
+        cmd += ["-ss", f"{a - offset:.3f}", "-to", f"{b - offset:.3f}", "-i", str(part)]
+    for i, piece in enumerate(timeline.pieces):
+        tempo = f",atempo={piece.speed:.4f}" if piece.speed != 1.0 else ""
+        parts.append(f"[{i}:a]{STEREO},asetpts=PTS-STARTPTS{tempo}[p{i}]")
+    n = len(timeline.pieces)
+    parts.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[joined]")
+    return cmd, parts
+
+
+def _tail(stderr, code):
+    """The last lines of an ffmpeg error, for the message."""
+    return "\n".join(stderr.strip().splitlines()[-6:]) or f"codice {code}"
+
+
+def _clean_voice_file(inputs, timeline, path):
+    """Write to `path` the joined Segmenti with the clean voice (content_engine.voice), as a float WAV."""
+    cmd, parts = _join(inputs, timeline)
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", *cmd, "-filter_complex", ";".join(parts), "-map", "[joined]",
+                        "-ac", "1", "-ar", str(voice_chain.SR), "-f", "f32le", "-"], capture_output=True)
+    if r.returncode != 0:
+        raise RenderError("ffmpeg non è riuscito a unire l'audio dei segmenti:\n"
+                          + _tail(r.stderr.decode(errors="replace"), r.returncode))
+    samples = voice_chain.clean(np.frombuffer(r.stdout, np.float32))
+    w = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(voice_chain.SR), "-ac", "1",
+                        "-i", "-", "-c:a", "pcm_f32le", str(path)], input=samples.tobytes(), capture_output=True)
+    if w.returncode != 0:
+        raise RenderError("non riesco a scrivere la voce pulita:\n" + _tail(w.stderr.decode(errors="replace"),
+                                                                           w.returncode))
+    return path
+
+
+def mix(inputs, timeline, out, sounds=(), cards=(), voice_focus=True, game_bed=0.4, has_audio=True, voice="focus"):
     """Write the sound of the Clip to `out` (WAV, 32-bit float, 48 kHz stereo), exactly timeline.duration long.
     `inputs` are the render inputs `(file, offset, a, b)`, one per Segmento of `timeline`; `sounds` are
-    sfx.Sound in Clip seconds; `cards` are time-skip cards {"at", "dur"} in Clip seconds."""
+    sfx.Sound in Clip seconds; `cards` are time-skip cards {"at", "dur"} in Clip seconds. `voice`: "focus" (the
+    voice in front of the rest, `voice_focus`) or "clean" (only the clean voice: docs/adr/0010)."""
+    clean = voice == "clean" and has_audio
+    voice_file = Path(out).with_name(Path(out).stem + ".voce.wav")
+    try:
+        return _graph(inputs, timeline, out, sounds, cards, voice_focus, game_bed, has_audio,
+                      _clean_voice_file(inputs, timeline, voice_file) if clean else None)
+    finally:
+        voice_file.unlink(missing_ok=True)
+
+
+def _graph(inputs, timeline, out, sounds, cards, voice_focus, game_bed, has_audio, voice_file):
+    """mix(), once the clean voice (if asked) is in `voice_file`."""
     duration = timeline.duration
     cmd, parts = ["ffmpeg", "-y", "-loglevel", "error"], []
-    if has_audio:
-        for (part, offset, a, b), piece in zip(inputs, timeline.pieces):
-            cmd += ["-ss", f"{a - offset:.3f}", "-to", f"{b - offset:.3f}", "-i", str(part)]
-        for i, piece in enumerate(timeline.pieces):
-            tempo = f",atempo={piece.speed:.4f}" if piece.speed != 1.0 else ""
-            parts.append(f"[{i}:a]{STEREO},asetpts=PTS-STARTPTS{tempo}[p{i}]")
+    clean = voice_file is not None
+    if clean:
+        cmd += ["-i", str(voice_file)]
+        n = 1
+        parts.append(f"[0:a]{STEREO}[joined]")
+    elif has_audio:
+        joined, parts = _join(inputs, timeline)
+        cmd += joined
         n = len(timeline.pieces)
-        parts.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[joined]")
     else:
         cmd += ["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={duration:.3f}"]
         n = 1
@@ -45,7 +95,7 @@ def mix(inputs, timeline, out, sounds=(), cards=(), voice_focus=True, game_bed=0
     if sounds:
         parts.append(f"{last}asplit=2[stream][heard];[heard]{VOICE_KEY.format(model=model)}[key]")
         last = "[stream]"
-    if voice_focus and has_audio:
+    if voice_focus and has_audio and not clean:
         parts.append(f"{last}asplit=2[vx][bed];[vx]{VOICE.format(model=model)}[voice];[bed]volume={game_bed}[bedl];"
                      "[voice][bedl]amix=inputs=2:normalize=0:duration=first[front]")
         last = "[front]"
@@ -65,6 +115,5 @@ def mix(inputs, timeline, out, sounds=(), cards=(), voice_focus=True, game_bed=0
     cmd += ["-filter_complex", ";".join(parts), "-map", "[aout]", "-c:a", "pcm_f32le", "-ar", "48000", str(out)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
-        tail = "\n".join(r.stderr.strip().splitlines()[-6:]) or f"codice {r.returncode}"
-        raise RenderError(f"ffmpeg non è riuscito a mixare l'audio:\n{tail}")
+        raise RenderError("ffmpeg non è riuscito a mixare l'audio:\n" + _tail(r.stderr, r.returncode))
     return out

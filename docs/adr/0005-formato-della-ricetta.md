@@ -48,6 +48,7 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 | `channel` | `{"name", "handle", "avatar"}` | Per lo stile `card`. Di default dal Profilo. |
 | `profile` | nome o file `.json` | Il Profilo del cliente o del canale (ADR 0006): colori, font, logo, canale, CTA, lingua, campagna a pagamento, durate. I campi della Ricetta vincono, tranne `ad`. |
 | `voice_focus`, `game_bed` | `true`, `0.4` | Voce in primo piano e volume del resto dell'audio sotto la voce. |
+| `voice` | `"focus"` | `"clean"`: la voce pulita (passa-alto, DeepFilterNet3, compressione leggera, ADR 0010), senza il sonoro originale sotto. Per le registrazioni di Bogdan; vince sul Profilo. |
 | `language`, `transcript` | | Come prima. |
 
 **Audio:**
