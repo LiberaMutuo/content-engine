@@ -20,7 +20,7 @@ from content_engine.errors import ClipError
 from content_engine.geometry import CLIP_H, CLIP_W
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
 from content_engine.profiles import WIDEST
-from content_engine.recipe import GAME_LAYOUTS
+from content_engine.recipe import GAME_LAYOUTS, PANEL_LAYOUTS
 
 RATE = 10                       # frames a second read for the checks
 SMALL = 8                       # Clip pixels for one pixel of those frames (135 x 240)
@@ -129,9 +129,9 @@ def kind(info):
 
 
 def picture_of(info):
-    """What to watch: the game panel in the game layouts, the whole frame in the others, without the texts."""
+    """What to watch: the panel in the game and screen layouts, the whole frame in the others, without the texts."""
     box, texts = info.get("panel", []), info.get("texts", ())
-    if kind(info) == "game" and len(box) == 4 and all(abs(v) < 10 * CLIP_H for v in box):
+    if info.get("layout") in PANEL_LAYOUTS and len(box) == 4 and all(abs(v) < 10 * CLIP_H for v in box):
         x0, y0, x1, y1 = (int(v) for v in box)
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(CLIP_W, x1), min(CLIP_H, y1)
         if min(x1 - x0, y1 - y0) >= 2 * CELL * SMALL:
