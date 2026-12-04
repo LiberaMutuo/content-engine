@@ -83,6 +83,7 @@ def test_a_corrected_recipe_is_montata_as_it_is(first):
     recipe_path = work / "girato_01_reel.json"
     recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
     recipe["hook"] = "IL TAGLIO\nDA *SOLO*"
+    recipe["cover"] = {"at": 1.0, "title": "IL TAGLIO\nLO FA *LUI*"}
     recipe["segments"][-1][1] = round(recipe["segments"][-1][1] - 0.3, 3)
     recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
 
@@ -108,6 +109,10 @@ def test_a_corrected_recipe_is_montata_as_it_is(first):
     clip = folder / "out" / "girato_01_reel" / "girato_01_reel.mp4"
     assert probe(clip)["duration"] == pytest.approx(sum(b - a for a, b in recipe["segments"]), abs=0.1)
     assert [p.name for p in result.folder.glob("*.mp4")] == ["ore1300_girato_01_reel.mp4"]
+    assert sorted(p.name for p in result.folder.glob("*.jpg")) == ["ore1300_girato_01_reel.copertina-3x4.jpg",
+                                                                  "ore1300_girato_01_reel.copertina.jpg"]
+    texts = next(result.folder.glob("TESTI_*.txt")).read_text(encoding="utf-8")
+    assert "Copertina: ore1300_girato_01_reel.copertina.jpg" in texts and "[ ] Copertina caricata" in texts
 
 
 def test_other_files_under_the_same_folder_of_work_are_another_girato(first):

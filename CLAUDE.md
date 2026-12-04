@@ -65,6 +65,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
      - `cards`: salto temporale;
      - `beats` con `fx` (punch-in sulle reazioni, il payoff su un momento visivo) e `sfx` (`light`, `meme`, `cinematic`: suoni nostri, il whoosh più basso);
      - `fixes`: parolacce ed errori;
+     - `cover`: `{"at": secondo della clip, "title": "IL *TITOLO*"}` per la copertina del reel (1080×1920 e 1080×1440 per la griglia di Instagram, il titolo sempre dentro la parte che la griglia mostra). Scegli un fotogramma con il volto e l'espressione giusta, guardando il Foglio di revisione; il titolo è vero come l'hook, massimo 6 parole;
      - `voice`: `"clean"` per la voce pulita delle registrazioni di Bogdan (rumore di fondo giù di circa 30 dB, ADR 0010); di solito la accende il Profilo;
      - `logo`;
      - `ad: true` solo per le campagne a pagamento, e solo senza Profilo.
@@ -103,7 +104,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
    - sottotitoli giusti.
    Basta un no e la clip si scarta, anche se il giorno finisce con zero clip (con `remake`: `"rejected"` e rilancia).
 6. **Consegna** (la scrive `remake`) in `out/consegna/<id>/`:
-   - le clip passate, rinominate con l'orario consigliato (`ore1730_<id>_01_slug.mp4`; orari dal Profilo, `slots`; di default quelli dello Studio per il pubblico USA);
+   - le clip passate, rinominate con l'orario consigliato (`ore1730_<id>_01_slug.mp4`; orari dal Profilo, `slots`; di default quelli dello Studio per il pubblico USA), con le loro copertine se la Ricetta le chiede (`ore1730_<id>_01_slug.copertina.jpg` e `.copertina-3x4.jpg`);
    - `TESTI_<data>.txt`: per ogni clip orario, categoria, momento della fonte, descrizione con hashtag (e `#ad` se la campagna è a pagamento), primo commento e checklist;
    - `RAPPORTO.md`: fonte, clip consegnate, clip scartate con il motivo (testi, ricetta, montaggio, Cancello, a vista), Candidati non scelti, note;
    - `revisione/`: i Fogli di revisione di tutte le clip montate.
@@ -118,7 +119,7 @@ Il girato è quello che Bogdan registra da sé (parlato, in movimento, dietro le
    - Ogni riga "tolta" deve essere davvero da togliere: una frase ripetuta apposta (una battuta detta due volte) il Taglio la prende per una ripartenza. Rimettila nei `segments`.
    - "Da guardare": una parola troppo lunga può nascondere una ripartenza che la trascrizione non ha scritto; un suono senza parole può essere una frase persa; una frase interrotta che resta va tolta o tenuta a mano; due frasi di fila che "cominciano uguali" possono essere la stessa frase ridetta con una correzione (togli la prima) o un contrasto voluto (tienile).
    - Se il taglio è più lungo del Profilo, dividilo in più Ricette (`<id>_02_slug.json`...), ognuna con la sua storia.
-3. **Ricetta**: la voce pulita la accende il Profilo (`"voice": "clean"`); se il Profilo non lo fa, scrivila nella Ricetta. Scrivi l'hook (vero, una sola `*parola*` d'accento; provalo con `copy-gate` su un file di testo) e, se serve, `beats`, `notes`, `ask`, `fixes`. I segmenti si correggono sui tempi di `TAGLIO.md` e `trascrizione.json`. Lascia `"transcript": "trascrizione.json"`: i sottotitoli devono dire le parole del Taglio. Una passata nuova non tocca mai la Ricetta: riscrive solo `TAGLIO.md`.
+3. **Ricetta**: la voce pulita la accende il Profilo (`"voice": "clean"`); se il Profilo non lo fa, scrivila nella Ricetta. Per i reel di Instagram aggiungi la copertina (`cover`). Scrivi l'hook (vero, una sola `*parola*` d'accento; provalo con `copy-gate` su un file di testo) e, se serve, `beats`, `notes`, `ask`, `fixes`. I segmenti si correggono sui tempi di `TAGLIO.md` e `trascrizione.json`. Lascia `"transcript": "trascrizione.json"`: i sottotitoli devono dire le parole del Taglio. Una passata nuova non tocca mai la Ricetta: riscrive solo `TAGLIO.md`.
 4. **scelta.json**, poi rilancia lo stesso comando: da qui è la procedura del remake (passi 4–6 sopra), nei layout del parlato. Non ci sono Candidati: `discarded` resta vuoto.
 5. **Prova vera**: la prima volta con un girato nuovo di Bogdan guarda tutta la clip, non solo il Foglio di revisione: tagli troppo stretti o troppo larghi si sentono, non si vedono.
 

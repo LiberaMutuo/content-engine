@@ -59,6 +59,9 @@ class Outcome:
         return bool(self.version) and self.chosen.checked == self.version
 
 
+COVERS = ((".cover.jpg", ".copertina.jpg"), (".cover-3x4.jpg", ".copertina-3x4.jpg"))   # render → Consegna
+
+
 @dataclass
 class Delivered:
     name: str               # the file in the Consegna, ore1730_<id>.mp4
@@ -70,6 +73,15 @@ class Delivered:
     def schedule(self):
         later = {0: "", 1: " di domani"}.get(self.day, f" fra {self.day} giorni")
         return f"{self.when}{later}"
+
+    @property
+    def covers(self):
+        """The Clip's covers made by the render, and their names in the Consegna: [(made, name)]."""
+        clip, stem = self.outcome.clip, Path(self.name).stem
+        if clip is None:
+            return []
+        return [(clip.with_name(clip.stem + made), stem + named) for made, named in COVERS
+                if clip.with_name(clip.stem + made).is_file()]
 
 
 def _text(item, key, where, required=True):
@@ -149,10 +161,11 @@ def schedule(slots, n):
     return out
 
 
-def _checklist(paid):
+def _checklist(paid, cover=False):
     items = ["Contenuto brandizzato attivo", "#ad nella descrizione", "Link alla campagna entro 30 minuti"] if paid \
         else []
-    return items + ["Primo commento fissato", "Risposte ai commenti nella prima ora"]
+    covers = ["Copertina caricata e ritaglio della griglia controllato"] if cover else []
+    return items + covers + ["Primo commento fissato", "Risposte ai commenti nella prima ora"]
 
 
 def texts(day, remake_id, profile, delivered):
@@ -167,9 +180,13 @@ def texts(day, remake_id, profile, delivered):
     for d in delivered:
         o = d.outcome
         description = " ".join(part for part in (o.chosen.description, "#ad" if profile.paid else "", tags) if part)
+        covers = [name for _, name in d.covers]
+        cover = [f"Copertina: {covers[0]}" + (f" (griglia 3:4: {covers[1]})" if len(covers) > 1 else "")] \
+            if covers else []
         lines += ["", f"=== {d.name} · pubblica alle {d.schedule} ===", f"Categoria: {o.chosen.category or '-'}",
-                  f"Momento: {o.span} della fonte", "Descrizione:", description, "Primo commento (da fissare):",
-                  o.chosen.comment, "Checklist:", *[f"[ ] {item}" for item in _checklist(profile.paid)]]
+                  f"Momento: {o.span} della fonte", *cover, "Descrizione:", description,
+                  "Primo commento (da fissare):", o.chosen.comment, "Checklist:",
+                  *[f"[ ] {item}" for item in _checklist(profile.paid, bool(covers))]]
     return "\n".join(lines) + "\n"
 
 
@@ -213,7 +230,8 @@ def report(day, job, profile, choice, outcomes, delivered, candidates):
 
 def clear(folder):
     """Empty a Consegna folder of what a remake wrote there before (nothing else is touched)."""
-    for pattern in ("ore[0-9][0-9][0-9][0-9]_*.mp4", "TESTI_*.txt", "RAPPORTO.md", "revisione/*.review.png"):
+    for pattern in ("ore[0-9][0-9][0-9][0-9]_*.mp4", "ore[0-9][0-9][0-9][0-9]_*.copertina*.jpg", "TESTI_*.txt",
+                    "RAPPORTO.md", "revisione/*.review.png"):
         for old in folder.glob(pattern):
             old.unlink()
 
@@ -227,6 +245,8 @@ def deliver(folder, day, job, profile, choice, outcomes, candidates):
                  for (when, later), o in zip(schedule(profile.slots, len(passed)), passed)]
     for d in delivered:
         shutil.copy2(d.outcome.clip, folder / d.name)
+        for made, name in d.covers:
+            shutil.copy2(made, folder / name)
     sheets = [o.sheet for o in outcomes if o.sheet and o.sheet.is_file()]
     if sheets:
         (folder / "revisione").mkdir(exist_ok=True)

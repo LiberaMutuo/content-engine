@@ -10,6 +10,7 @@ from pathlib import Path
 from content_engine import audio, overlays, quality, reframe, sfx
 from content_engine.captions import (ad_event, caption_events, clean_words, cue_event, kinetic_events, note_event,
                                      write_ass)
+from content_engine.cover import make_covers
 from content_engine.errors import RecipeError, RenderError, SourceError
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
 from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, fonts_dir,
@@ -99,7 +100,7 @@ PRESET = os.environ.get("CONTENT_ENGINE_X264_PRESET", "medium")
 CRF = 17
 
 
-def _master_command(inputs, timeline, graph, mix, master):
+def _master_command(inputs, timeline, graph, mix, master, cover_frame=None):
     """One input per Segmento, seeked by ffmpeg: decoding only what each cut needs keeps memory flat even
     when the preview comes from far ahead in the Sorgente. `inputs` are `(file, offset, a, b)`: the Segmento
     a..b (Sorgente time) inside the best-quality file for it (the file itself, or an HD section of a link),
@@ -116,6 +117,8 @@ def _master_command(inputs, timeline, graph, mix, master):
     cmd += ["-filter_complex", ";".join(joins + graph.chains), "-map", "[vout]", "-map", f"{n + len(graph.images)}:a",
             "-t", f"{timeline.duration:.3f}", "-c:v", "libx264", "-preset", PRESET, "-crf", str(CRF),
             "-pix_fmt", "yuv420p", "-c:a", "pcm_f32le", "-ar", "48000", str(master)]
+    if cover_frame is not None:                     # the clean picture at the cover's second (content_engine.cover)
+        cmd += ["-map", "[cover]", "-frames:v", "1", "-update", "1", str(cover_frame)]
     return cmd
 
 
@@ -304,6 +307,18 @@ def _subtitles(recipe, words, timeline, place, ends, notices):
     return events
 
 
+def _cover_branch(g, recipe, work_dir):
+    """When the Ricetta asks for a cover: split the framed picture before the texts, and send the frame at the
+    cover's second to [cover]. Returns where that frame goes, or None."""
+    if not recipe.cover:
+        return None
+    clean, frame = g.label("cv"), g.label("cv")
+    g.add(f"[{g.current}]split[{clean}][{frame}];"
+          f"[{frame}]trim=start={recipe.cover['at']:.3f},setpts=PTS-STARTPTS,format=rgb24[cover]")
+    g.current = clean
+    return work_dir / "cover.png"
+
+
 def render(recipe, margin=DEFAULT_MARGIN):
     """Render `recipe` to out/<id>/<id>.mp4 plus out/<id>/<id>.ass (captions and the other subtitles).
     Working files stay in work/<id>/. Returns the Clip path and the notices for Bogdan."""
@@ -357,6 +372,7 @@ def render(recipe, margin=DEFAULT_MARGIN):
     else:
         frame = _talk_frame(recipe, inputs, timeline, Path("work") / recipe.id / "reframe.cmd", notices)
         talk_picture(g, recipe, frame, punches, payoffs)
+    cover_frame = _cover_branch(g, recipe, work_dir)
     ass_name = f"{recipe.id}.ass"        # the id allows only [A-Za-z0-9_-]: safe inside a filtergraph
     write_ass(out_dir / ass_name, _subtitles(recipe, words, timeline, place, (hide_at, ask_at, cta_at), notices),
               recipe.brand)
@@ -374,12 +390,19 @@ def render(recipe, margin=DEFAULT_MARGIN):
     try:
         audio.mix(inputs, timeline, mix, sounds, recipe.cards, recipe.voice_focus, recipe.game_bed,
                   has_audio=has_audio, voice=recipe.voice)
-        _run(_master_command(inputs, timeline, g, mix, master), "montare la clip", cwd=out_dir)
+        _run(_master_command(inputs, timeline, g, mix, master, cover_frame), "montare la clip", cwd=out_dir)
         if level(master, clip) is None and has_audio:
             notices.append("l'audio del sorgente è muto: la clip esce senza suono")
     finally:
         master.unlink(missing_ok=True)
         mix.unlink(missing_ok=True)
+    covers = (out_dir / f"{recipe.id}.cover.jpg", out_dir / f"{recipe.id}.cover-3x4.jpg")
+    if cover_frame is not None:
+        make_covers(cover_frame, recipe.cover["title"], *covers, brand=recipe.brand, work=work_dir)
+        cover_frame.unlink(missing_ok=True)
+    else:
+        for old in covers:                          # a cover the Ricetta no longer asks for
+            old.unlink(missing_ok=True)
     # for the Cancello: where the game panel is, when the payoffs land and the flash brightens the picture,
     # where the texts are
     flashes = [[round(p, 3), round(p + FLASH_SECS, 3)] for p in payoffs] if "flash" in recipe.fx else []

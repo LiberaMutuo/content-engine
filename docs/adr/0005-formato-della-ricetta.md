@@ -48,6 +48,7 @@ Una Ricetta è un oggetto JSON piatto. I nomi sono quelli dello Studio quando es
 | `channel` | `{"name", "handle", "avatar"}` | Per lo stile `card`. Di default dal Profilo. |
 | `profile` | nome o file `.json` | Il Profilo del cliente o del canale (ADR 0006): colori, font, logo, canale, CTA, lingua, campagna a pagamento, durate. I campi della Ricetta vincono, tranne `ad`. |
 | `voice_focus`, `game_bed` | `true`, `0.4` | Voce in primo piano e volume del resto dell'audio sotto la voce. |
+| `cover` | nessuna | `{"at": 4.2, "title": "IL TITOLO\nDELLA *COPERTINA*"}`: la copertina del reel. Il fotogramma al secondo `at` della clip, inquadrato come nella clip ma senza sottotitoli, hook e logo, con il titolo nel riquadro dell'hook del Profilo. Esce in `out/<id>/<id>.cover.jpg` (1080×1920) e `<id>.cover-3x4.jpg` (1080×1440, la parte che mostra la griglia di Instagram); il titolo sta sempre dentro quella parte. La Consegna le mette accanto al video, con il suo nome (`ore1300_<id>.copertina.jpg`, `.copertina-3x4.jpg`). |
 | `voice` | `"focus"` | `"clean"`: la voce pulita (passa-alto, DeepFilterNet3, compressione leggera, ADR 0010), senza il sonoro originale sotto. Per le registrazioni di Bogdan; vince sul Profilo. |
 | `language`, `transcript` | | Come prima. |
 
