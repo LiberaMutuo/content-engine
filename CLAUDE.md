@@ -65,7 +65,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
      - `cards`: salto temporale;
      - `beats` con `fx` (punch-in sulle reazioni, il payoff su un momento visivo) e `sfx` (`light`, `meme`, `cinematic`: suoni nostri, il whoosh più basso);
      - `fixes`: parolacce ed errori;
-     - `voice`: `"clean"` per la voce pulita delle registrazioni di Bogdan (rumore di fondo giù di 30 dB, ADR 0010); di solito la accende il Profilo;
+     - `voice`: `"clean"` per la voce pulita delle registrazioni di Bogdan (rumore di fondo giù di circa 30 dB, ADR 0010); di solito la accende il Profilo;
      - `logo`;
      - `ad: true` solo per le campagne a pagamento, e solo senza Profilo.
    - Una ricetta dello Studio si adatta così: scegli la variante e il suo hook; aggiungi l'inizio della sezione `src/` ai tempi di `segments` e `beats`; `overlay` diventa `logo`; `campaign.paid` diventa `ad`. Esempio: `brett_12_carroof` nell'ADR 0005 e nel ticket 07.

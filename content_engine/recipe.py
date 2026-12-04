@@ -13,6 +13,7 @@ from content_engine.overlays import Brand
 from content_engine.profiles import Profile, find_profile
 from content_engine.sfx import PACKS
 from content_engine.timeline import Timeline
+from content_engine.voice import VOICES
 
 RIGHTS = ("campagna", "cliente", "proprio")
 TALK_LAYOUTS = ("center", "auto", "stack")
@@ -20,7 +21,6 @@ GAME_LAYOUTS = ("split", "facefirst", "letter", "full")
 GAME_EQ = r"eq=[a-z0-9_.:=-]+"         # the only filter a Ricetta may add to the game panel
 LAYOUTS = TALK_LAYOUTS + GAME_LAYOUTS
 HOOK_STYLES = ("box", "card", "kinetic")
-VOICES = ("focus", "clean")             # the voice in front of the rest, or the clean voice (docs/adr/0010)
 FX = ("punch", "shake", "flash", "drift")
 KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript", "reframe", "layout",
               "hook_style", "hook_upper", "hook_y", "captions", "cap_y", "face", "game_cx", "zoom", "game_eq",
@@ -259,6 +259,7 @@ def load_recipe(path, defaults=None):
     logo = own("logo", f.logo, profile and profile.logo, None)
     channel = own("channel", f.channel, profile and profile.channel, {"name": "", "handle": ""})
     voice = own("voice", lambda: f.choice("voice", VOICES, "focus"), profile and profile.voice, "focus")
+    unused = [k for k in ("voice_focus", "game_bed") if k in data and voice == "clean"]   # only the clean voice is heard
     ad = f.flag("ad", None)
     if profile is not None:
         if ad is not None and ad != profile.paid:
@@ -291,4 +292,4 @@ def load_recipe(path, defaults=None):
         ad_y=f.number("ad_y", None, 0, 1900, integer=True), channel=channel,
         voice_focus=f.flag("voice_focus", True), game_bed=f.number("game_bed", 0.4, 0, 1), voice=voice,
         profile=profile,
-        ignored=sorted(set(data) - KNOWN_KEYS))
+        ignored=sorted(set(data) - KNOWN_KEYS) + unused)

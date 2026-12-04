@@ -75,7 +75,7 @@ def _clean_voice_ready():
     """The clean-voice model is in the cache and its graph loads (docs/adr/0010)."""
     try:
         from content_engine.voice import DeepFilter
-        DeepFilter(download=False)
+        DeepFilter()
         return True
     except Exception:           # noqa: BLE001 - any failure means the clean voice cannot run
         return False

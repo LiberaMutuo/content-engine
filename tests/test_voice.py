@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from content_engine import voice
-from content_engine.errors import RenderError
+from content_engine.errors import RecipeError, RenderError
 from tests.media import FIXTURES, loudness, make_take
 from tests.test_render import render, write_recipe, write_transcript
 
@@ -61,22 +61,28 @@ def noisy(take, kind, snr_db=10):
     return clean + noise
 
 
+def room_under_voice(x, take):
+    """How far the room in the pauses sits under the voice (dB): the chain sets its own level, so only this
+    ratio says how much noise went."""
+    clean, pauses = take
+    return rms_db(x[~pauses & (np.abs(clean) > 0.01)]) - rms_db(x[pauses])
+
+
 @pytest.mark.parametrize("kind", NOISES)
 def test_the_noise_in_the_pauses_drops_by_more_than_10_db_and_the_voice_stays(take, kind):
     clean, pauses = take
     before = noisy(take, kind)
     after = voice.clean(before)
     assert len(after) == len(before)
-    assert rms_db(before[pauses]) - rms_db(after[pauses]) >= 10
+    assert room_under_voice(after, take) - room_under_voice(before, take) >= 10
     speech = ~pauses & (np.abs(clean) > 0.01)
-    assert abs(rms_db(after[speech]) - rms_db(clean[speech])) < 3
+    assert np.corrcoef(after[speech], clean[speech])[0, 1] > 0.85
 
 
 def test_the_noise_is_lowered_not_cut_to_dead_silence(take):
-    _, pauses = take
     before = noisy(take, "fruscio")
-    drop = rms_db(before[pauses]) - rms_db(voice.clean(before)[pauses])
-    assert drop == pytest.approx(voice.NOISE_FLOOR_DB, abs=3)
+    drop = room_under_voice(voice.clean(before), take) - room_under_voice(before, take)
+    assert voice.NOISE_FLOOR_DB - 6 <= drop <= voice.NOISE_FLOOR_DB + 3      # the compressor eats a little of it
 
 
 def test_the_clean_voice_does_not_move_in_time(take):
@@ -88,8 +94,31 @@ def test_the_clean_voice_does_not_move_in_time(take):
     assert abs(best) <= 2                                   # under 0.05 ms: the lips stay on the words
 
 
+def test_mains_hum_is_found_and_only_hum(take):
+    assert {50, 150} <= set(voice.hum(noisy(take, "ronzio")))
+    assert voice.hum(noisy(take, "ventola")) == [] and voice.hum(noisy(take, "fruscio")) == []
+    assert voice.hum(take[0]) == []                                         # the voice alone has no hum
+
+
+def test_the_hum_drops_like_any_other_noise(take):
+    before = noisy(take, "ronzio")
+    assert room_under_voice(voice.clean(before), take) - room_under_voice(before, take) >= 20
+
+
+def test_the_compression_is_light_and_a_quiet_mic_gets_the_same_voice():
+    """The voice at full level, then 10 dB quieter: after the chain the gap shrinks by a few dB, and a mic 20 dB
+    quieter (the model would take its voice for noise) comes out the same."""
+    speech = load(FIXTURES / "speech_it.opus")
+    x = np.concatenate([speech, speech * 10 ** (-10 / 20)]).astype(np.float32) * 0.25 / np.abs(speech).max()
+    n = len(speech)
+    loud, quiet = voice.clean(x), voice.clean(x * 0.1)
+    gap = rms_db(loud[:n]) - rms_db(loud[n:])
+    assert 6.5 <= gap <= 8.5
+    assert rms_db(quiet) == pytest.approx(rms_db(loud), abs=0.5)
+
+
 def test_the_model_is_the_pinned_one():
-    for path, sha in zip(voice.model_paths(), voice.MODEL_FILES.values()):
+    for path, sha in zip(voice.model_paths(download=False), voice.MODEL_FILES.values()):
         assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
 
 
@@ -139,5 +168,5 @@ def test_the_profile_turns_the_clean_voice_on_and_the_recipe_can_turn_it_off(tmp
     assert load_recipe(tmp_path / "b.json").voice == "focus"
     (tmp_path / "c.json").write_text(json.dumps({**{k: v for k, v in base.items() if k != "profile"},
                                                   "voice": "pulita"}))
-    with pytest.raises(Exception, match="clean"):
+    with pytest.raises(RecipeError, match="clean"):
         load_recipe(tmp_path / "c.json")
