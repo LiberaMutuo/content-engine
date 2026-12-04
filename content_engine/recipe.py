@@ -7,7 +7,8 @@ from pathlib import Path
 
 from content_engine.captions import CAPTION_STYLES
 from content_engine.errors import RecipeError
-from content_engine.fields import Fields, is_number
+from content_engine.cover import GRID_H, GRID_TOP
+from content_engine.fields import Fields, is_number, italian_number
 from content_engine.ids import is_valid_id
 from content_engine.overlays import Brand
 from content_engine.profiles import Profile, find_profile
@@ -71,7 +72,7 @@ class Recipe:
     voice_focus: bool = True
     game_bed: float = 0.4
     voice: str = "focus"
-    cover: dict | None = None       # {"at": second of the Clip, "title"}: the reel's cover (content_engine.cover)
+    cover: dict | None = None       # {"at": second of the Clip, "title", "y"}: the reel's cover (content_engine.cover)
     profile: Profile | None = None
     ignored: list = field(default_factory=list)     # keys the engine does not use (yet)
 
@@ -158,18 +159,30 @@ def _cards(f):
     return cards
 
 
+COVER_KEYS = {"at", "title", "y"}
+COVER_END = 0.1                 # the cover's frame comes at least this long before the Clip ends
+
+
 def _cover(f, duration):
     v = f.data.get("cover")
     if v is None:
         return None
-    if not isinstance(v, dict) or set(v) - {"at", "title"}:
-        extra = f" (campi in più: {', '.join(sorted(set(v) - {'at', 'title'}))})" if isinstance(v, dict) else ""
-        f.fail("cover", f"Serve {{\"at\": secondo della clip, \"title\": \"IL TITOLO\"}}{extra}.")
-    if not is_number(v.get("at")) or not 0 <= v["at"] < duration:
-        f.fail("cover", f"\"at\" è il secondo della clip da cui prendere il fotogramma: da 0 a {duration:.1f}.")
+    extra = sorted(set(v) - COVER_KEYS) if isinstance(v, dict) else []
+    if not isinstance(v, dict) or extra:
+        more = f" (campi in più: {', '.join(extra)})" if extra else ""
+        f.fail("cover", f"Serve {{\"at\": secondo della clip, \"title\": \"IL TITOLO\"}} e, se vuoi, \"y\" (il "
+                        f"centro del titolo){more}.")
+    last = duration - COVER_END
+    if not is_number(v.get("at")) or not 0 <= v["at"] <= last:
+        f.fail("cover", f"\"at\" è il secondo della clip da cui prendere il fotogramma: da 0 a "
+                        f"{italian_number(round(last, 2))}.")
     if not isinstance(v.get("title"), str) or not v["title"].strip():
         f.fail("cover", "Manca \"title\": il titolo della copertina.")
-    return {"at": float(v["at"]), "title": v["title"]}
+    y = v.get("y")
+    if y is not None and (not is_number(y) or not GRID_TOP < y < GRID_TOP + GRID_H):
+        f.fail("cover", f"\"y\" è il centro del titolo, dentro la parte che la griglia mostra: da {GRID_TOP + 1} a "
+                        f"{GRID_TOP + GRID_H - 1}.")
+    return {"at": float(v["at"]), "title": v["title"], "y": None if y is None else int(y)}
 
 
 def _ask(f):

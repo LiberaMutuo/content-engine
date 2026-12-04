@@ -65,7 +65,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
      - `cards`: salto temporale;
      - `beats` con `fx` (punch-in sulle reazioni, il payoff su un momento visivo) e `sfx` (`light`, `meme`, `cinematic`: suoni nostri, il whoosh più basso);
      - `fixes`: parolacce ed errori;
-     - `cover`: `{"at": secondo della clip, "title": "IL *TITOLO*"}` per la copertina del reel (1080×1920 e 1080×1440 per la griglia di Instagram, il titolo sempre dentro la parte che la griglia mostra). Scegli un fotogramma con il volto e l'espressione giusta, guardando il Foglio di revisione; il titolo è vero come l'hook, massimo 6 parole;
+     - `cover`: `{"at": secondo della clip, "title": "IL *TITOLO*"}` (e, se serve, `"y"`: il centro del titolo) per la copertina del reel (1080×1920 e 1080×1440 per la griglia di Instagram, il titolo sempre dentro la parte che la griglia mostra). Scegli un fotogramma con il volto e l'espressione giusta, guardando il Foglio di revisione; il titolo è vero come l'hook, massimo 6 parole;
      - `voice`: `"clean"` per la voce pulita delle registrazioni di Bogdan (rumore di fondo giù di circa 30 dB, ADR 0010); di solito la accende il Profilo;
      - `logo`;
      - `ad: true` solo per le campagne a pagamento, e solo senza Profilo.

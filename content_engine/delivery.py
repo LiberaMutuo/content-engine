@@ -6,10 +6,13 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from content_engine.cover import COVER, GRID_COVER
 from content_engine.errors import ChoiceError
 from content_engine.gate import BY_EYE
 from content_engine.moments import mmss
 from content_engine.script import is_question
+
+COVERS = {COVER: ".copertina.jpg", GRID_COVER: ".copertina-3x4.jpg"}     # the render's covers → the Consegna's
 
 CLIP_KEYS = {"recipe", "description", "comment", "category", "rejected", "checked"}
 JOIN_GAP = 10.0             # Segmenti closer than this read as one stretch of the Fonte
@@ -59,7 +62,6 @@ class Outcome:
         return bool(self.version) and self.chosen.checked == self.version
 
 
-COVERS = ((".cover.jpg", ".copertina.jpg"), (".cover-3x4.jpg", ".copertina-3x4.jpg"))   # render → Consegna
 
 
 @dataclass
@@ -76,12 +78,12 @@ class Delivered:
 
     @property
     def covers(self):
-        """The Clip's covers made by the render, and their names in the Consegna: [(made, name)]."""
+        """The Clip's covers made by the render, and their names in the Consegna: {kind: (made, name)}."""
         clip, stem = self.outcome.clip, Path(self.name).stem
         if clip is None:
-            return []
-        return [(clip.with_name(clip.stem + made), stem + named) for made, named in COVERS
-                if clip.with_name(clip.stem + made).is_file()]
+            return {}
+        return {made: (clip.with_name(clip.stem + made), stem + named) for made, named in COVERS.items()
+                if clip.with_name(clip.stem + made).is_file()}
 
 
 def _text(item, key, where, required=True):
@@ -180,9 +182,10 @@ def texts(day, remake_id, profile, delivered):
     for d in delivered:
         o = d.outcome
         description = " ".join(part for part in (o.chosen.description, "#ad" if profile.paid else "", tags) if part)
-        covers = [name for _, name in d.covers]
-        cover = [f"Copertina: {covers[0]}" + (f" (griglia 3:4: {covers[1]})" if len(covers) > 1 else "")] \
-            if covers else []
+        covers = {kind: name for kind, (_, name) in d.covers.items()}
+        cover = [" · ".join(f"{label}: {covers[kind]}" for kind, label in ((COVER, "Copertina"),
+                                                                       (GRID_COVER, "griglia 3:4"))
+                            if kind in covers)] if covers else []
         lines += ["", f"=== {d.name} · pubblica alle {d.schedule} ===", f"Categoria: {o.chosen.category or '-'}",
                   f"Momento: {o.span} della fonte", *cover, "Descrizione:", description,
                   "Primo commento (da fissare):", o.chosen.comment, "Checklist:",
@@ -230,8 +233,8 @@ def report(day, job, profile, choice, outcomes, delivered, candidates):
 
 def clear(folder):
     """Empty a Consegna folder of what a remake wrote there before (nothing else is touched)."""
-    for pattern in ("ore[0-9][0-9][0-9][0-9]_*.mp4", "ore[0-9][0-9][0-9][0-9]_*.copertina*.jpg", "TESTI_*.txt",
-                    "RAPPORTO.md", "revisione/*.review.png"):
+    covers = [f"ore[0-9][0-9][0-9][0-9]_*{named}" for named in COVERS.values()]
+    for pattern in ("ore[0-9][0-9][0-9][0-9]_*.mp4", *covers, "TESTI_*.txt", "RAPPORTO.md", "revisione/*.review.png"):
         for old in folder.glob(pattern):
             old.unlink()
 
@@ -245,7 +248,7 @@ def deliver(folder, day, job, profile, choice, outcomes, candidates):
                  for (when, later), o in zip(schedule(profile.slots, len(passed)), passed)]
     for d in delivered:
         shutil.copy2(d.outcome.clip, folder / d.name)
-        for made, name in d.covers:
+        for made, name in d.covers.values():
             shutil.copy2(made, folder / name)
     sheets = [o.sheet for o in outcomes if o.sheet and o.sheet.is_file()]
     if sheets:

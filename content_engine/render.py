@@ -10,11 +10,12 @@ from pathlib import Path
 from content_engine import audio, overlays, quality, reframe, sfx
 from content_engine.captions import (ad_event, caption_events, clean_words, cue_event, kinetic_events, note_event,
                                      write_ass)
-from content_engine.cover import make_covers
+from content_engine.cover import covers, default_y, make_covers
 from content_engine.errors import RecipeError, RenderError, SourceError
+from content_engine.fields import italian_number
 from content_engine.geometry import CLIP_H as H, CLIP_W as W, FPS
-from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, fonts_dir,
-                                    game_picture, places, talk_picture)
+from content_engine.layouts import (FLASH_SECS, Graph, covered_rows, decorate, find_webcam, fonts_dir, game_picture,
+                                    places, talk_picture)
 from content_engine.overlays import parse_words
 from content_engine.recipe import GAME_LAYOUTS
 from content_engine.media import MAX_TRUE_PEAK, TARGET_LUFS, frame_size, loudness, streams
@@ -316,7 +317,9 @@ def _cover_branch(g, recipe, work_dir):
     g.add(f"[{g.current}]split[{clean}][{frame}];"
           f"[{frame}]trim=start={recipe.cover['at']:.3f},setpts=PTS-STARTPTS,format=rgb24[cover]")
     g.current = clean
-    return work_dir / "cover.png"
+    path = work_dir / "cover.png"
+    path.unlink(missing_ok=True)                    # never the frame of an earlier render
+    return path
 
 
 def render(recipe, margin=DEFAULT_MARGIN):
@@ -396,12 +399,17 @@ def render(recipe, margin=DEFAULT_MARGIN):
     finally:
         master.unlink(missing_ok=True)
         mix.unlink(missing_ok=True)
-    covers = (out_dir / f"{recipe.id}.cover.jpg", out_dir / f"{recipe.id}.cover-3x4.jpg")
+    made = covers(out_dir, recipe.id)
     if cover_frame is not None:
-        make_covers(cover_frame, recipe.cover["title"], *covers, brand=recipe.brand, work=work_dir)
+        if not cover_frame.is_file():
+            raise RenderError(f"non ho il fotogramma della copertina al secondo {italian_number(recipe.cover['at'])}"
+                              " della clip: prova un secondo un po' prima")
+        y = recipe.cover["y"] if recipe.cover["y"] is not None else default_y(recipe)
+        make_covers(cover_frame, recipe.cover["title"], *made, brand=recipe.brand, upper=recipe.upper, y=y,
+                    work=work_dir)
         cover_frame.unlink(missing_ok=True)
     else:
-        for old in covers:                          # a cover the Ricetta no longer asks for
+        for old in made:                            # a cover the Ricetta no longer asks for
             old.unlink(missing_ok=True)
     # for the Cancello: where the game panel is, when the payoffs land and the flash brightens the picture,
     # where the texts are

@@ -3,13 +3,14 @@ with the title in the Profilo's style, at 1080×1920 for the reel and 1080×1440
 inside the band the grid shows. Tested on a synthetic clip: red for the first second, then blue."""
 import json
 import subprocess
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from content_engine.cover import GRID_TOP, make_covers
-from content_engine.errors import RecipeError
+from content_engine.cover import GRID_TOP, TITLE_Y, default_y, make_covers
+from content_engine.errors import RecipeError, RenderError
 from content_engine.recipe import load_recipe
 from tests.test_render import render, write_recipe, write_transcript
 
@@ -67,8 +68,9 @@ def test_the_frame_is_clean_and_from_the_asked_second(covered):
 
 def test_a_cover_must_be_inside_the_clip_and_have_a_title(tmp_path):
     base = {"id": "a", "source": "s.mp4", "rights": "proprio", "segments": [[0, 3]]}
-    for cover, word in (({"at": 5, "title": "X"}, "3.0"), ({"at": 1}, "title"), ({"at": 1, "title": "X", "y": 3},
-                                                                                     "y")):
+    for cover, word in (({"at": 5, "title": "X"}, "2,9"), ({"at": 2.95, "title": "X"}, "2,9"),
+                        ({"at": 1}, "title"), ({"at": 1, "title": "X", "z": 3}, "z"),
+                        ({"at": 1, "title": "X", "y": 100}, "241")):
         (tmp_path / "r.json").write_text(json.dumps({**base, "cover": cover}))
         with pytest.raises(RecipeError, match=word):
             load_recipe(tmp_path / "r.json")
@@ -81,3 +83,21 @@ def test_a_long_title_gets_smaller_and_stays_in_the_band(tmp_path):
                 tmp_path / "c.jpg", tmp_path / "c34.jpg")
     rows = white_rows(Image.open(tmp_path / "c.jpg"))
     assert rows.min() > GRID_TOP and rows.max() < GRID_TOP + 1440
+
+
+def test_a_single_word_too_long_for_the_cover_is_a_plain_error(tmp_path):
+    frame = tmp_path / "f.png"
+    Image.new("RGB", (1080, 1920), (20, 30, 40)).save(frame)
+    with pytest.raises(RenderError, match="accorcialo"):
+        make_covers(frame, "*PRECIPITEVOLISSIMEVOLMENTE*BIS", tmp_path / "c.jpg", tmp_path / "c34.jpg")
+
+
+def test_the_title_goes_where_asked_and_off_the_webcam_by_default(tmp_path):
+    frame = tmp_path / "f.png"
+    Image.new("RGB", (1080, 1920), (20, 30, 40)).save(frame)
+    make_covers(frame, "IN *ALTO*", tmp_path / "c.jpg", tmp_path / "c34.jpg", y=500)
+    rows = white_rows(Image.open(tmp_path / "c.jpg"))
+    assert abs((rows.min() + rows.max()) / 2 - 500) < 10
+    assert default_y(SimpleNamespace(layout="split", seam=None)) < 1010 - 200     # over the game, above the webcam
+    assert default_y(SimpleNamespace(layout="facefirst", seam=None)) > 820 + 200  # over the game, below the webcam
+    assert default_y(SimpleNamespace(layout="center", seam=None)) == TITLE_Y
