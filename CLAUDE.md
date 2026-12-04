@@ -65,6 +65,7 @@ I comandi `shortlist`, `render` e `gate` restano per lavorare un passo alla volt
      - `cards`: salto temporale;
      - `beats` con `fx` (punch-in sulle reazioni, il payoff su un momento visivo) e `sfx` (`light`, `meme`, `cinematic`: suoni nostri, il whoosh più basso);
      - `fixes`: parolacce ed errori;
+     - `voice`: `"clean"` per la voce pulita delle registrazioni di Bogdan (rumore di fondo giù di 30 dB, ADR 0010); di solito la accende il Profilo;
      - `logo`;
      - `ad: true` solo per le campagne a pagamento, e solo senza Profilo.
    - Una ricetta dello Studio si adatta così: scegli la variante e il suo hook; aggiungi l'inizio della sezione `src/` ai tempi di `segments` e `beats`; `overlay` diventa `logo`; `campaign.paid` diventa `ad`. Esempio: `brett_12_carroof` nell'ADR 0005 e nel ticket 07.
@@ -117,7 +118,7 @@ Il girato è quello che Bogdan registra da sé (parlato, in movimento, dietro le
    - Ogni riga "tolta" deve essere davvero da togliere: una frase ripetuta apposta (una battuta detta due volte) il Taglio la prende per una ripartenza. Rimettila nei `segments`.
    - "Da guardare": una parola troppo lunga può nascondere una ripartenza che la trascrizione non ha scritto; un suono senza parole può essere una frase persa; una frase interrotta che resta va tolta o tenuta a mano; due frasi di fila che "cominciano uguali" possono essere la stessa frase ridetta con una correzione (togli la prima) o un contrasto voluto (tienile).
    - Se il taglio è più lungo del Profilo, dividilo in più Ricette (`<id>_02_slug.json`...), ognuna con la sua storia.
-3. **Ricetta**: scrivi l'hook (vero, una sola `*parola*` d'accento; provalo con `copy-gate` su un file di testo) e, se serve, `beats`, `notes`, `ask`, `fixes`. I segmenti si correggono sui tempi di `TAGLIO.md` e `trascrizione.json`. Lascia `"transcript": "trascrizione.json"`: i sottotitoli devono dire le parole del Taglio. Una passata nuova non tocca mai la Ricetta: riscrive solo `TAGLIO.md`.
+3. **Ricetta**: la voce pulita la accende il Profilo (`"voice": "clean"`); se il Profilo non lo fa, scrivila nella Ricetta. Scrivi l'hook (vero, una sola `*parola*` d'accento; provalo con `copy-gate` su un file di testo) e, se serve, `beats`, `notes`, `ask`, `fixes`. I segmenti si correggono sui tempi di `TAGLIO.md` e `trascrizione.json`. Lascia `"transcript": "trascrizione.json"`: i sottotitoli devono dire le parole del Taglio. Una passata nuova non tocca mai la Ricetta: riscrive solo `TAGLIO.md`.
 4. **scelta.json**, poi rilancia lo stesso comando: da qui è la procedura del remake (passi 4–6 sopra), nei layout del parlato. Non ci sono Candidati: `discarded` resta vuoto.
 5. **Prova vera**: la prima volta con un girato nuovo di Bogdan guarda tutta la clip, non solo il Foglio di revisione: tagli troppo stretti o troppo larghi si sentono, non si vedono.
 

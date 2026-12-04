@@ -1,4 +1,6 @@
 faster-whisper>=1.0
+onnxruntime
+huggingface_hub
 numpy
 pillow
 yt-dlp

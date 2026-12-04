@@ -20,11 +20,13 @@ GAME_LAYOUTS = ("split", "facefirst", "letter", "full")
 GAME_EQ = r"eq=[a-z0-9_.:=-]+"         # the only filter a Ricetta may add to the game panel
 LAYOUTS = TALK_LAYOUTS + GAME_LAYOUTS
 HOOK_STYLES = ("box", "card", "kinetic")
+VOICES = ("focus", "clean")             # the voice in front of the rest, or the clean voice (docs/adr/0010)
 FX = ("punch", "shake", "flash", "drift")
 KNOWN_KEYS = {"id", "source", "rights", "segments", "hook", "language", "transcript", "reframe", "layout",
               "hook_style", "hook_upper", "hook_y", "captions", "cap_y", "face", "game_cx", "zoom", "game_eq",
               "enhance", "seam", "letter_y", "letter_h", "pip", "fps", "logo", "beats", "fx", "sfx", "notes", "ask",
-              "cta", "cta_secs", "cards", "fixes", "ad", "ad_y", "channel", "voice_focus", "game_bed", "profile"}
+              "cta", "cta_secs", "cards", "fixes", "ad", "ad_y", "channel", "voice_focus", "game_bed", "voice",
+              "profile"}
 
 
 @dataclass
@@ -68,6 +70,7 @@ class Recipe:
     channel: dict = field(default_factory=lambda: {"name": "", "handle": ""})
     voice_focus: bool = True
     game_bed: float = 0.4
+    voice: str = "focus"
     profile: Profile | None = None
     ignored: list = field(default_factory=list)     # keys the engine does not use (yet)
 
@@ -255,6 +258,7 @@ def load_recipe(path, defaults=None):
     cta = own("cta", lambda: f.text("cta", ""), profile and profile.cta, "")
     logo = own("logo", f.logo, profile and profile.logo, None)
     channel = own("channel", f.channel, profile and profile.channel, {"name": "", "handle": ""})
+    voice = own("voice", lambda: f.choice("voice", VOICES, "focus"), profile and profile.voice, "focus")
     ad = f.flag("ad", None)
     if profile is not None:
         if ad is not None and ad != profile.paid:
@@ -285,5 +289,6 @@ def load_recipe(path, defaults=None):
         sfx=f.choice("sfx", tuple(PACKS), "none"), notes=_notes(f), ask=_ask(f), cta=cta,
         cta_secs=f.number("cta_secs", 3.0, 0.5, 6), cards=_cards(f), fixes=_fixes(f), ad=ad,
         ad_y=f.number("ad_y", None, 0, 1900, integer=True), channel=channel,
-        voice_focus=f.flag("voice_focus", True), game_bed=f.number("game_bed", 0.4, 0, 1), profile=profile,
+        voice_focus=f.flag("voice_focus", True), game_bed=f.number("game_bed", 0.4, 0, 1), voice=voice,
+        profile=profile,
         ignored=sorted(set(data) - KNOWN_KEYS))

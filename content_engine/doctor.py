@@ -71,6 +71,16 @@ def _speech_filter_runs():
     return r.returncode == 0
 
 
+def _clean_voice_ready():
+    """The clean-voice model is in the cache and its graph loads (docs/adr/0010)."""
+    try:
+        from content_engine.voice import DeepFilter
+        DeepFilter(download=False)
+        return True
+    except Exception:           # noqa: BLE001 - any failure means the clean voice cannot run
+        return False
+
+
 def _sounds_made():
     """True when our own sound effects can be made (they are synthesized, never downloaded)."""
     try:
@@ -90,6 +100,7 @@ def run_checks():
         Check("ffmpeg con arnndn (voce in primo piano)", " arnndn " in filters, hint=REINSTALL_FFMPEG),
         Check("modello voce speech.rnnn (arnndn lo usa davvero)", _speech_filter_runs(),
               hint="manca assets/models/speech.rnnn o il filtro non parte"),
+        Check("voce pulita: modello DeepFilterNet3 (onnxruntime)", _clean_voice_ready(), hint=RUN_SETUP),
         Check("faster-whisper (trascrizione)", _has_module("faster_whisper"), hint=RUN_SETUP),
         Check("yt-dlp (download)", _has_module("yt_dlp"), hint=RUN_SETUP),
         Check("deno (serve a yt-dlp per YouTube)", bool(shutil.which("deno")), hint=RUN_SETUP),

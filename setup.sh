@@ -48,4 +48,7 @@ if [ "$WITH_BLENDER" = "1" ]; then
   fi
 fi
 
+# Il modello della voce pulita (DeepFilterNet3, ~9 MB, versione fissata): una volta, nella cache di Hugging Face.
+python3 -c "from content_engine.voice import model_paths; model_paths()" >/dev/null
+
 python3 -m content_engine doctor

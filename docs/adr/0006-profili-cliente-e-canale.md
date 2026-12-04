@@ -22,6 +22,7 @@ Le clip di un cliente devono essere sempre riconoscibili: stessi colori, font, l
 | `cta` | testo | Invito finale; `\n` va a capo. |
 | `hashtags` | `["#tag", "@account", "twitch.tv/canale"]` | Per il file TESTI della Consegna, senza spazi. `#ad` non si scrive: lo aggiunge la Consegna, solo se `paid`. |
 | `paid` | `false` | Campagna a pagamento: scritta AD nei primi 3 secondi (e #ad nella Consegna). |
+| `voice` | `"clean"` | La voce pulita per tutte le clip del Profilo (ADR 0010). Una Ricetta può tornare a `"focus"`. |
 | `slots` | `["17:30", "20:00", "01:00"]` | Gli orari (ora italiana) in cui pubblicare le clip di una Consegna, in ordine. Di default quelli dello Studio per il pubblico USA di TikTok. |
 | `min_secs`, `max_secs` | | Durata che il Cancello accetta; se ne manca una, vale 7 o 60 s (e la finestra deve restare possibile). Senza: 8–18 s per il gioco, 15–45 s per il parlato. |
 
